@@ -327,9 +327,9 @@ async fn server_restart(w: &mut World) -> Value {
         Err(e) => json!({ "error": e.to_string() }),
     };
     // Observation: a new request right after the restart. A graceful stop sends
-    // `Bye{draining}`, and the SDK producer reconnects to a draining server
-    // with the long back-off (plan 2.9, S20): with one server, new
-    // registrations wait for that reconnection.
+    // `Bye{draining}`; the SDK producer reconnects with its ordinary back-off
+    // (plan v4.7 S20, ceiling 1 s), so with one server new registrations wait
+    // at most that long. (Under v4.6 the ceiling after `draining` was 30 s.)
     let fresh_started = Instant::now();
     let fresh = w.post("/v1/chat/completions", json!({"model":"bonded-model"})).send().await.map(|r| r.status().as_u16()).unwrap_or(0);
     let fresh_ms = fresh_started.elapsed().as_millis() as u64;

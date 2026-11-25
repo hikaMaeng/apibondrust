@@ -1,6 +1,6 @@
 # 개요
 
-## 개념 (사용자 원문 → v4.6 구현)
+## 개념 (사용자 원문 → v4.7 구현)
 
 원문은 [apibond-on-ruvent.md](../../ruvent/docs/proposals/apibond-on-ruvent.md) 1장이다.
 

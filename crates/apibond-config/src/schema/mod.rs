@@ -115,14 +115,22 @@ pub struct Events {
     pub servers: Vec<String>,
     /// The environment variable holding the event-server service token. `None`: empty token.
     pub token_env: Option<String>,
-    /// How long the gateway waits for a call's answer (also the call event's `expires`).
+    /// How long a call may take until its answer starts: waiting in the event
+    /// server's queue (the call event's `expires`), for backend capacity and
+    /// for its body parts. The gateway answers 504 past it.
     pub call_deadline_ms: u64,
+    /// Gateway: the longest gap between two parts of an answer once it
+    /// started. `None`: no limit (a stream may go quiet for as long as it likes).
+    pub answer_idle_ms: Option<u64>,
+    /// Worker: how long one call may run, streaming included.
+    pub run_limit_ms: u64,
     /// Request bodies up to this size travel inside the call event; larger ones as a part series.
     pub inline_body_bytes: usize,
     /// The size of one part of a series.
     pub part_bytes: usize,
-    /// Fragments the gateway keeps per request before the oldest unread is lost.
-    pub fragments: usize,
+    /// Gateway: answer fragments a response may fall behind its client before
+    /// the gateway cuts it (a slow client). The event side never waits.
+    pub fragment_backlog: usize,
     /// Responses with a known length up to this size come back in the result event alone.
     pub inline_response_bytes: usize,
     /// The largest body slice one fragment carries.
@@ -144,10 +152,12 @@ impl Default for Events {
         Self {
             servers: vec!["127.0.0.1:7400".into()],
             token_env: None,
-            call_deadline_ms: 3_600_000,
+            call_deadline_ms: 600_000,
+            answer_idle_ms: Some(300_000),
+            run_limit_ms: 3_600_000,
             inline_body_bytes: 8 * 1024 * 1024,
             part_bytes: 4 * 1024 * 1024,
-            fragments: 4096,
+            fragment_backlog: 4096,
             inline_response_bytes: 1024 * 1024,
             fragment_bytes: 1024 * 1024,
             parts_dir: "work/parts".into(),

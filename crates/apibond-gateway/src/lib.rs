@@ -54,7 +54,7 @@ impl Gateway {
     pub fn start(config: Config, env: &dyn Env, connector: Arc<dyn Connector>, servers: &dyn ServerList, credential: impl Into<String>) -> Result<Arc<Gateway>, String> {
         config.validate_with(env)?;
         let keys = Keys::load(&config, env)?;
-        let requester = Requester::start(connector, servers, RequesterConfig { credential: credential.into(), fragments: config.events.fragments, ..RequesterConfig::default() });
+        let requester = Requester::start(connector, servers, RequesterConfig { credential: credential.into(), ..RequesterConfig::default() });
         let requests = Arc::new(Semaphore::new(config.limits.max_open_requests));
         let buffer = Arc::new(Semaphore::new(config.limits.buffered_json_budget_bytes));
         Ok(Arc::new(Gateway { config, keys, requests, buffer, requester }))

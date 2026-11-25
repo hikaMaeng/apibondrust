@@ -22,7 +22,7 @@ use std::time::Duration;
 const LEASE: Duration = Duration::from_secs(30);
 
 pub fn calls(relay: &Arc<Relay>, slots: u32) -> Service {
-    let run_limit = Duration::from_millis(relay.events.call_deadline_ms) + LEASE;
+    let run_limit = Duration::from_millis(relay.events.run_limit_ms);
     let call = relay.clone();
     Service::new(CALL_CHANNEL).slots(slots).lease(LEASE).run_limit(run_limit).on(CALL, move |cx| call.clone().handle(cx))
 }

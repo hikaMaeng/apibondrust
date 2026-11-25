@@ -1,7 +1,7 @@
 # apibondrust
 
 OpenAI Chat·Anthropic Messages·Responses·Embeddings 요청을 여러 추론 서버로 나누는 중계기 [apibond](../apibond)를
-이벤트 서버 라이브러리 [ruvent](../ruvent)(개편 계획 v4.6) 위에 **게이트웨이와 워커로 분해해** 다시 세운 것이다.
+이벤트 서버 라이브러리 [ruvent](../ruvent)(개편 계획 v4.7) 위에 **게이트웨이와 워커로 분해해** 다시 세운 것이다.
 ruvent 개편을 실제 적용에서 검증하는 프로젝트이기도 하다.
 
 ```text
@@ -11,7 +11,7 @@ client ─HTTP─► apibond-gateway ──call(착수용)──► ruvent-serve
 
 | 문서 | 내용 |
 | --- | --- |
-| [docs/overview.md](docs/overview.md) | 무엇을, 왜: 사용자 개념과 v4.6 대응, 원본과 달라진 점 |
+| [docs/overview.md](docs/overview.md) | 무엇을, 왜: 사용자 개념과 v4.7 대응, 원본과 달라진 점 |
 | [docs/architecture.md](docs/architecture.md) | 구조: 크레이트·폴더, 이벤트와 payload, 상태 선언 |
 | [docs/usage.md](docs/usage.md) | 설정과 실행 |
 | [docs/testing.md](docs/testing.md) | 시험 지도, 인수와 측정 실행법, 보고서 |

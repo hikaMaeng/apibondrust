@@ -38,6 +38,7 @@ target/release/apibond-harness bench  --server ../ruvent/target/release/ruvent-s
 | `…/maintenance.rs` | 건강 탐침과 재배정, 큐 표본 폐기 | 같은 이름(기대 둘을 바꿈, 시험 주석) |
 | `…/embeddings.rs`, `…/json_body_idle.rs` | 원본 그대로 | 같은 이름 |
 | `…/multi_server.rs` | 이벤트 엔진 2개에 호출 분산, 전량 응답 | — |
+| `…/answer_limits.rs` | 게이트웨이가 재는 답의 한도: 조각 사이 유휴(전체 길이가 아님), 느린 클라이언트의 `fragment_backlog` 초과는 짧은 본문이 아니라 오류 | — |
 | `apibond-harness accept` | 실제 프로세스 셋 7 시나리오 | — |
 | `apibond-harness bench` | 원본 대 apibondrust 전송 측정 | `examples/bench.rs` |
 
@@ -57,10 +58,11 @@ target/release/apibond-harness bench  --server ../ruvent/target/release/ruvent-s
 | 파일 | 내용 |
 | --- | --- |
 | [tests/reports/unit/](../tests/reports/unit/) | fmt·clippy·전체 시험 실행 기록 |
-| [tests/reports/acceptance/](../tests/reports/acceptance/) | 실제 프로세스 인수. 최종: `20261125_220238` 7/7 |
+| [tests/reports/acceptance/](../tests/reports/acceptance/) | 실제 프로세스 인수. 최종: `20261126_000713` 7/7(ruvent v4.7: 재시작 직후 새 요청 1 ms). 그 전: `20261125_220238` 7/7(v4.6: 8514 ms) |
 | [tests/reports/performance/](../tests/reports/performance/) | 원본 대비 측정 |
 
 인수 기록의 경과(지운 것 없음):
 
 * `20261125_215532` 6/7: 이벤트 서버가 Ctrl-C에 종료하지 않았다. 원인은 하네스였다. Git Bash가 물려준 "Ctrl-C 무시" 속성이 자식까지 상속돼 `CTRL_C_EVENT`가 처리기에 닿지 않았다. 실행기(무시 해제 후 실행)로 고쳤다. 이 실행에서 재시작 시나리오의 "재시작"은 실제로 일어나지 않았으므로 증거로 쓰지 않는다.
 * `20261125_215920`, `20261125_220106` 7/7: 워커 재시작의 진행 중 요청이 21~28초 뒤에 1회만 실행됐다. "워커 회수가 늦다"는 가설은 실행 시각 계측(`backend_execution_arrivals_ms` = [18490])으로 기각됐다. 요청 등록 자체가 늦었다: 직전 서버 정상 종료의 `Bye{draining}` 때문에 게이트웨이 생산자가 긴 백오프(상한 30초)로 재접속했다. 시나리오 순서를 바꾸고 이 지연을 별도 관측값으로 기록했다(`20261125_220238`: 8514 ms).
+* `20261126_000713` 7/7: ruvent v4.7에서 `draining` 뒤의 긴 재접속 상한(30초)을 없앤 뒤. 재시작 직후 새 요청 1 ms(`new_request_after_restart.latency_ms`). 이벤트 서버 바이너리는 바뀌지 않았고(SHA-256 같음), 바뀐 것은 게이트웨이·워커에 링크된 SDK다.

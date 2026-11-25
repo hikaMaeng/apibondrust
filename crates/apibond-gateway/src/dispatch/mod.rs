@@ -23,7 +23,6 @@ use axum::http::{HeaderMap, Method};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use ruvent::Envelope;
-use ruvent_client::requester::RequestOptions;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -49,9 +48,9 @@ pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, Ap
     let deadline = Duration::from_millis(gw.config.events.call_deadline_ms);
     if path == "/status" && method == Method::GET {
         let permit = gw.requests.clone().try_acquire_owned().map_err(|_| failure(503, "global request limit reached"))?;
-        let stream = gw.requester.stream(Envelope::claimable(STATUS_CHANNEL, STATUS, Bytes::new()), RequestOptions { deadline, retries: 0 }).await.map_err(|e| failure(503, e.to_string()))?;
+        let stream = gw.requester.stream(Envelope::claimable(STATUS_CHANNEL, STATUS, Bytes::new()).with_expires(deadline)).await.map_err(|e| failure(503, e.to_string()))?;
         let guard = CancelGuard::new(gw.requester.producer().clone(), stream.correlation());
-        return answer::answer(stream, guard, permit, Extra { issued_session: None }).await;
+        return answer::answer(stream, guard, permit, Extra { issued_session: None }, answer::Limits::of(&gw.config.events)).await;
     }
     let ep = endpoint(&method, &path, request.headers())?;
     let request_permit = gw.requests.clone().try_acquire_owned().map_err(|_| failure(503, "global request limit reached"))?;
@@ -182,11 +181,10 @@ pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, Ap
     };
     let payload = head.encode(&wire_headers(&clean_headers(&parts.headers, true)), &inline);
     drop(inline);
-    let stream =
-        gw.requester.stream(Envelope::claimable(CALL_CHANNEL, CALL, payload), RequestOptions { deadline, retries: 0 }).await.map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;
+    let stream = gw.requester.stream(Envelope::claimable(CALL_CHANNEL, CALL, payload).with_expires(deadline)).await.map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;
     // The body is in the event now: its admission bytes are free (the original
     // released them once the upstream request was sent).
     drop(body_budget);
     let guard = CancelGuard::new(gw.requester.producer().clone(), stream.correlation());
-    answer::answer(stream, guard, request_permit, Extra { issued_session: issued }).await
+    answer::answer(stream, guard, request_permit, Extra { issued_session: issued }, answer::Limits::of(&gw.config.events)).await
 }

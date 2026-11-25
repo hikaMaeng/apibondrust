@@ -63,10 +63,11 @@ crates/apibond-harness/src/  procs/ configs/ accept/ bench/
 | 서버별 호출 수 | 이벤트 서버 주소 | 워커 | 기동 ~ 종료 | 서버 수 | 없음(계수기) |
 | 요청 허가 | — | 게이트웨이 | 요청 ~ 응답 끝 | `max_open_requests` | 세마포어 |
 | JSON 예산 | 바이트 | 게이트웨이 | 수신 ~ 호출 이벤트 등록 | `buffered_json_budget_bytes` | 세마포어 |
-| 응답 대기자 | correlation | 게이트웨이(SDK) | 요청 ~ 결과·취소·기한 | 진행 중 요청 | SDK `Stream` 드롭 |
+| 응답 대기자 | correlation | 게이트웨이(SDK) | 요청 ~ 결과·취소 | 진행 중 요청 | SDK `Stream` 드롭 |
+| 응답 중계 대기열 | 응답 하나 | 게이트웨이(`answer`의 중계 태스크) | 답의 시작 ~ 본문 끝 | `fragment_backlog` 조각 | 중계 태스크 종료(클라이언트 이탈, 한도 초과, 결과) |
 
 ## 타이머
 
 * 워커: 백엔드 탐침 루프(`health_path`·`queue_path`가 있을 때만, `health_interval_ms`), 상위 헤더 기한·본문 유휴 기한(설정 시), 용량·조각 대기의 호출 기한.
-* 게이트웨이: JSON 입력 유휴 기한, SDK 요청 기한(`call_deadline_ms`).
+* 게이트웨이: JSON 입력 유휴 기한, 답이 시작될 때까지의 한도(`call_deadline_ms`), 답의 조각 사이 유휴 한도(`answer_idle_ms`). SDK 요청자는 기한을 두지 않는다. 무엇을 잴지는 게이트웨이가 정한다(`answer` 모듈).
 * 폴링은 없다. 용량 대기와 조각 대기는 통지로 깨어난다.
