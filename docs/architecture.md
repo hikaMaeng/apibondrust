@@ -1,0 +1,72 @@
+# 구조
+
+## 크레이트
+
+| 크레이트 | 종류 | 내용 | 원본에서 옮긴 것 |
+| --- | --- | --- | --- |
+| `apibond-wire` | 순수 | 이벤트 이름, payload 틀(JSON 머리 + 헤더 블록 + 원 바이트 본문), `CallHead`, `Fragment`, `Outcome`, `PartHead` | — |
+| `apibond-config` | 순수(파일 읽기만) | 설정 스키마·기본값·검증. 비밀은 `Env`로 읽는다 | `config.rs` |
+| `apibond-native` | 순수 | 요청 JSON 검사, 모델 치환(메모리·조각 계획), 응답 id 관측기, 헤더 거르기 | `inspect.rs`, `proxy.rs`의 `clean_headers` |
+| `apibond-gateway` | 라이브러리 + 바이너리 | HTTP 표면 전체 | `proxy.rs`의 수신 쪽, `routing.rs`의 `authenticate`·`models` |
+| `apibond-worker` | 라이브러리 + 바이너리 | 라우팅, 중계, 조각 저장소, 취소, 탐침 | `routing.rs`, `proxy.rs`의 상위 호출 |
+| `apibond-testkit` | 시험 전용 | 가짜 추론 서버, 프로세스 안 스택, 원본 계약 시험 | `tests/*.rs` |
+| `apibond-harness` | 도구 | 실제 프로세스 인수, 원본 대비 측정 | `examples/bench.rs` |
+
+분해 근거: wire·config·native는 게이트웨이와 워커가 함께 쓰고 바뀌는 이유가 다르다(전송 형식, 설정 스키마, 네이티브 API 지식). 게이트웨이와 워커는 각자 바이너리다.
+
+## 폴더 (변경 속도 단위)
+
+```text
+crates/apibond-gateway/src/  auth/ endpoint/ session/ accept/ dispatch/ answer/ errors/ models/
+crates/apibond-worker/src/   routing/(backend.rs, select.rs, tests.rs) relay/(body.rs, response.rs) parts/ cancel/ maintenance/ service/
+crates/apibond-wire/src/     names/ api/ frame/ call/ fragment/ outcome/ part/
+crates/apibond-native/src/   inspect/ rewrite/ probe/ headers/
+crates/apibond-testkit/      src/(mock/ embed/ bench/ serve/ stack/)  tests/(native sessions streaming state failures auth maintenance embeddings json_body_idle multi_server)
+crates/apibond-harness/src/  procs/ configs/ accept/ bench/
+```
+
+## 이벤트
+
+| 채널 | 종류 | 타입 | 보내는 쪽 → 받는 쪽 | payload |
+| --- | --- | --- | --- | --- |
+| `apibond.call` | 착수용(영속) | `call` | 게이트웨이(요청자) → 워커(창 = 용량 합) | `CallHead` + 정리된 요청 헤더 + 본문(또는 시리즈 참조) |
+| `apibond.status` | 착수용 | `status` | 게이트웨이 → 워커(창 2) | 없음 |
+| `apibond.part` | 착수용(영속) | `part` | 게이트웨이(생산자) → 워커(창 16) | `PartHead{series, index, count, total}` + 조각 바이트 |
+| `apibond.cancel` | 발송 | `cancel` | 게이트웨이 → 워커의 관찰 연결 | 없음(`correlation`이 대상) |
+| `reply.<게이트웨이 id>` | 발송 | 요청과 같음 | 워커 작업 연결 → 게이트웨이 | `Fragment::Head{seq 0}` / `Fragment::Body{seq}` |
+| `reply.<게이트웨이 id>` | 착수용(휘발, `expires` 60초) | 요청과 같음 | 워커 완료의 후속 → 게이트웨이 | `Outcome::{Complete, End{n}, Abort, Fail, Status}` |
+
+```text
+게이트웨이                       이벤트 서버                           워커
+ [parts → apibond.part] ───────►  (조각마다 착수용) ─────창────────►  parts/: <series>/<i>.part, 마지막이 complete 배타 생성
+ Requester.stream(call) ───────►  apibond.call ──────창(용량 합)───►  relay: 소유·세션·부하 → select_wait → 본문 → 상위
+                       ◄─────── fragment(발송, 작업 연결) ◄──────────  head(0), body(1..)
+                       ◄─────── result(착수용, 완료와 한 스텝) ◄──────  End{n} | Complete | Fail | Abort
+ 응답 드롭 ────────────► apibond.cancel(발송) ──관찰──────────────►  cancel/: 중계 중단, 용량 반납
+```
+
+* 작은 비스트리밍 응답(길이를 알고 1 MiB 이하)은 결과 이벤트 하나로 온다. 나머지는 조각으로 온다. 이미 도착한 상위 조각은 합쳐 보내되 채우려고 기다리지 않는다.
+* 게이트웨이는 조각 번호 빈틈, 유실 표시, 개수 불일치를 보면 본문을 오류로 끊는다(잘린 응답을 정상처럼 보이지 않는다).
+* 오류는 처리기 오류가 아니라 결과다. 그래서 한 호출은 정확히 한 번 완료되고 다시 실행되지 않는다(패닉만 예외).
+
+## 상태 선언
+
+| 상태 | 키 | 범위 | 수명 | 상한 | 정리 주체 |
+| --- | --- | --- | --- | --- | --- |
+| 세션 표 | (범위, 세션 id) → 백엔드, 마지막 사용, 진행 수 | 워커, 모델 풀마다 | 첫 호출 ~ 마지막 호출 끝 + TTL, 또는 LRU | `max_sessions_per_model` | `select`(지연 TTL), LRU, 탐침 루프의 `sweep` |
+| 상태 소유 | (범위, 제공자, id) → 모델, 백엔드 | 워커 | 관측 ~ `state_ttl_secs` 유휴 | `max_state_entries` | `owner`(지연 TTL), LRU |
+| 예약 용량 | 백엔드 → 진행 수 | 워커 | 선택 ~ 중계 끝 | 백엔드 `capacity` | `BackendGuard` 드롭(반납 통지) |
+| 진행 중 중계 | correlation → 깨우기 | 워커 | 중계 시작 ~ 끝 | 호출 슬롯 | `Registration` 드롭 |
+| 이른 취소 | correlation | 워커 | 취소 관측 ~ 그 호출 시작, 또는 LRU | 4096 | 호출 시작, LRU |
+| 조각 저장소 | 시리즈 id 디렉터리 | `parts_dir` | 첫 조각 ~ 호출 소비, 또는 `series_keep_secs` 유휴 | 진행 중 시리즈 | 호출(`remove`), 새 시리즈가 올 때의 청소 |
+| 조각 대기자 | 시리즈 id → 깨우기 | 워커 | 호출 대기 ~ 시리즈 제거 | 호출 슬롯 | `remove` |
+| 서버별 호출 수 | 이벤트 서버 주소 | 워커 | 기동 ~ 종료 | 서버 수 | 없음(계수기) |
+| 요청 허가 | — | 게이트웨이 | 요청 ~ 응답 끝 | `max_open_requests` | 세마포어 |
+| JSON 예산 | 바이트 | 게이트웨이 | 수신 ~ 호출 이벤트 등록 | `buffered_json_budget_bytes` | 세마포어 |
+| 응답 대기자 | correlation | 게이트웨이(SDK) | 요청 ~ 결과·취소·기한 | 진행 중 요청 | SDK `Stream` 드롭 |
+
+## 타이머
+
+* 워커: 백엔드 탐침 루프(`health_path`·`queue_path`가 있을 때만, `health_interval_ms`), 상위 헤더 기한·본문 유휴 기한(설정 시), 용량·조각 대기의 호출 기한.
+* 게이트웨이: JSON 입력 유휴 기한, SDK 요청 기한(`call_deadline_ms`).
+* 폴링은 없다. 용량 대기와 조각 대기는 통지로 깨어난다.

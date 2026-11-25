@@ -1,0 +1,18 @@
+[package]
+name = "apibond-config"
+description = "The apibond configuration file: schema, defaults and validation, shared by the gateway and the worker."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+apibond-wire.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+axum.workspace = true
+reqwest.workspace = true
+tokio.workspace = true

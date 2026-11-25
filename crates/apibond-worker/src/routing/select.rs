@@ -1,0 +1,204 @@
+//! Choosing a backend for one call: pins, owners, explicit choice, load.
+//!
+//! The rules are the original apibond's, with one change the event model
+//! brings (concept §5): when the chosen backend is merely **full**, the call
+//! does not fail with 503. [`Routing::select_wait`] waits for capacity to be
+//! given back (an event, not a timer) until the call's deadline.
+
+use super::{BackendGuard, Owner, Pool, Routing, Scope, Session, SessionKey};
+use apibond_config::Api;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouteError {
+    pub status: u16,
+    pub message: String,
+}
+
+impl RouteError {
+    pub fn new(status: u16, msg: impl Into<String>) -> Self {
+        Self { status, message: msg.into() }
+    }
+}
+
+pub struct Selection {
+    pub backend: Arc<super::Backend>,
+    pub backend_index: usize,
+    pub upstream_model: String,
+    _capacity: BackendGuard,
+    session: Option<(Arc<Pool>, SessionKey)>,
+}
+
+impl Drop for Selection {
+    fn drop(&mut self) {
+        if let Some((pool, key)) = &self.session
+            && let Some(entry) = pool.sessions.lock().entries.get_mut(key)
+        {
+            entry.active = entry.active.saturating_sub(1);
+            entry.last = Instant::now();
+        }
+    }
+}
+
+pub struct Route<'a> {
+    pub alias: &'a str,
+    pub api: Api,
+    pub scope: Scope,
+    pub session: Option<&'a str>,
+    pub explicit: Option<&'a str>,
+    pub owners: Vec<Owner>,
+    pub needs_pin: bool,
+}
+
+/// What one selection attempt came to.
+pub enum Selected {
+    Ok(Selection),
+    /// Eligible backends exist but every one is at capacity right now.
+    Full,
+    Err(RouteError),
+}
+
+impl Routing {
+    /// Selects, waiting while the eligible backends are full, until `deadline`.
+    pub async fn select_wait(&self, route: &Route<'_>, deadline: Instant) -> Result<Selection, RouteError> {
+        loop {
+            let freed = self.freed.clone();
+            let notified = freed.notified();
+            tokio::pin!(notified);
+            // Registered before trying, so a release between the try and the wait is not missed.
+            notified.as_mut().enable();
+            match self.select(route) {
+                Selected::Ok(selection) => return Ok(selection),
+                Selected::Err(error) => return Err(error),
+                Selected::Full => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() || tokio::time::timeout(left, notified).await.is_err() {
+                        return Err(RouteError::new(503, "no eligible backend had free capacity before the call deadline"));
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn select(&self, r: &Route<'_>) -> Selected {
+        match self.try_select(r) {
+            Ok(Some(selection)) => Selected::Ok(selection),
+            Ok(None) => Selected::Full,
+            Err(error) => Selected::Err(error),
+        }
+    }
+
+    fn try_select(&self, r: &Route<'_>) -> Result<Option<Selection>, RouteError> {
+        let pool = self.pools.get(r.alias).ok_or_else(|| RouteError::new(404, "unknown public model"))?;
+        let mut sessions = pool.sessions.lock();
+        let key = r.session.map(|s| (r.scope, s.to_string()));
+        if let Some(k) = &key {
+            let expire = sessions.entries.get(k).is_some_and(|s| s.active == 0 && s.last.elapsed() > Duration::from_secs(self.config.routing.session_ttl_secs));
+            if expire {
+                sessions.remove(k);
+            }
+        }
+        let pinned = key.as_ref().and_then(|k| sessions.entries.get(k)).map(|s| s.backend);
+        let explicit = r.explicit.map(|id| self.backends.iter().position(|b| b.id == id).ok_or_else(|| RouteError::new(400, "unknown backend ID"))).transpose()?;
+        let mut forced = None;
+        for owner in &r.owners {
+            if forced.is_some_and(|b| b != owner.backend) {
+                return Err(RouteError::new(409, "state handles belong to different backends"));
+            }
+            forced = Some(owner.backend);
+        }
+        for candidate in [explicit, pinned].into_iter().flatten() {
+            if forced.is_some_and(|b| b != candidate) {
+                return Err(RouteError::new(409, "state owner conflicts with session or explicit backend"));
+            }
+            if !r.owners.is_empty() || explicit.is_some() {
+                forced = Some(candidate);
+            }
+        }
+        if r.needs_pin && forced.is_none() {
+            forced = explicit.or(pinned);
+            if forced.is_none() {
+                return Err(RouteError::new(409, "unknown state owner; supply an existing session or x-apibond-backend"));
+            }
+        }
+        let mut preferred = forced.or(pinned);
+        if let Some(index) = preferred {
+            let binding = pool.bindings.iter().find(|b| b.backend == index).ok_or_else(|| RouteError::new(409, "owner is outside the selected model pool"))?;
+            let b = &self.backends[binding.backend];
+            if !b.config.apis.contains(&r.api) {
+                return Err(RouteError::new(409, "pinned backend does not support this API family"));
+            }
+            if !b.available() {
+                if forced.is_some() || r.needs_pin || !r.owners.is_empty() {
+                    return Err(RouteError::new(503, "state owner is unavailable"));
+                }
+                if let Some(k) = &key
+                    && sessions.entries.get(k).is_some_and(|s| s.active > 0)
+                {
+                    return Err(RouteError::new(503, "session still has requests on unavailable backend"));
+                }
+                preferred = None;
+            }
+        }
+        let mut candidates = pool
+            .bindings
+            .iter()
+            .enumerate()
+            .filter(|(_, binding)| {
+                let b = &self.backends[binding.backend];
+                b.config.apis.contains(&r.api) && b.available() && preferred.is_none_or(|p| p == binding.backend)
+            })
+            .map(|(position, binding)| {
+                let backend = &self.backends[binding.backend];
+                (position, binding, backend.active.load(Ordering::Relaxed) + backend.queue.load(Ordering::Relaxed), sessions.counts.get(&binding.backend).copied().unwrap_or(0))
+            })
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            return Err(RouteError::new(503, "no eligible backend has free capacity"));
+        }
+        let count = pool.bindings.len();
+        let cursor = sessions.cursor;
+        candidates.sort_by(|(ai, a, load_a, sa), (bi, b, load_b, sb)| {
+            let ab = &self.backends[a.backend];
+            let bb = &self.backends[b.backend];
+            let compare = (*load_a as u128 * bb.config.capacity as u128).cmp(&(*load_b as u128 * ab.config.capacity as u128));
+            compare
+                .then_with(|| (*sa as u128 * bb.config.capacity as u128).cmp(&(*sb as u128 * ab.config.capacity as u128)))
+                .then_with(|| ((ai + count - cursor % count) % count).cmp(&((bi + count - cursor % count) % count)))
+        });
+        for (position, binding, _, _) in candidates {
+            let Some(capacity) = self.backends[binding.backend].reserve() else { continue };
+            if let Some(k) = &key {
+                if sessions.entries.peek(k).is_some_and(|entry| entry.backend != binding.backend) {
+                    sessions.remove(k);
+                }
+                if !sessions.entries.contains(k) && sessions.entries.len() >= self.config.routing.max_sessions_per_model {
+                    let evict = sessions.entries.iter().rev().find(|(_, s)| s.active == 0).map(|(k, _)| k.clone());
+                    match evict {
+                        Some(old) => sessions.remove(&old),
+                        None => return Err(RouteError::new(503, "session table is full")),
+                    }
+                }
+                if !sessions.entries.contains(k) {
+                    *sessions.counts.entry(binding.backend).or_default() += 1;
+                    sessions.entries.put(k.clone(), Session { backend: binding.backend, last: Instant::now(), active: 0 });
+                }
+                if let Some(entry) = sessions.entries.get_mut(k) {
+                    entry.active += 1;
+                    entry.last = Instant::now();
+                }
+            }
+            sessions.cursor = (position + 1) % count;
+            return Ok(Some(Selection {
+                backend: self.backends[binding.backend].clone(),
+                backend_index: binding.backend,
+                upstream_model: binding.model.clone(),
+                _capacity: capacity,
+                session: key.map(|k| (pool.clone(), k)),
+            }));
+        }
+        Ok(None)
+    }
+}

@@ -1,0 +1,66 @@
+# 시험
+
+## 명령
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+실제 프로세스 인수와 측정(release 바이너리가 먼저 있어야 한다):
+
+```sh
+cargo build --release                                   # apibondrust
+(cd ../ruvent  && cargo build --release -p ruvent-server)
+(cd ../apibond && cargo build --release --locked --bin apibond)
+target/release/apibond-harness accept --server ../ruvent/target/release/ruvent-server.exe --stamp <YYYYMMDD_HHMMSS>
+target/release/apibond-harness bench  --server ../ruvent/target/release/ruvent-server.exe --original ../apibond/target/release/apibond.exe --stamp <YYYYMMDD_HHMMSS>
+```
+
+계획: [tests/plans/apibond-on-ruvent-20261125.md](../tests/plans/apibond-on-ruvent-20261125.md).
+
+## 시험 지도
+
+| 위치 | 무엇을 | 원본 대응 |
+| --- | --- | --- |
+| `apibond-wire` 단위 | 틀·호출·조각·결과·부분 왕복, 잘린 틀 거절 | — |
+| `apibond-config` 단위 | 설정 실패, JSON 유휴 기본값, 비밀 조회, 이벤트 크기 한도 | `configuration_failures_are_explicit`, `json_input_idle_configuration_defaults_null_and_zero` |
+| `apibond-native` 단위 | 중복 키, 모델 치환(메모리·계획), 늦은 id, 헤더 거르기 | `inspect.rs` 단위 시험 |
+| `apibond-worker` 단위 | 용량 공유와 LRU, 상태 LRU와 충돌, 정렬 안정, **가득 찬 백엔드 대기와 반납 통지**, 조각 저장소(순서 섞임·중복·동시 완성 1회·기한·청소), 시리즈 본문 치환, 취소 장부 | `shared_backend_capacity_and_map_lru`, `review_state_lru_...`, `review_sorting_...` |
+| `apibond-gateway` 단위 | 경로표, 리소스 id, 세션 우선순위·발급 | `review_resource_paths_...`의 일부 |
+| `apibond-testkit/tests/native.rs` | 네이티브 경로 바이트 보존, raw·오류·헤더, 늦은 id·압축 502, 도구 인자 불투명, 경로 정규화, **20 MiB 본문 조각 시리즈** | 같은 이름 |
+| `…/sessions.rs` | 동시 첫 세션 원자성, 신규 세션 분배, Claude 에이전트 고정, **세션 id 발급** | 같은 이름 |
+| `…/streaming.rs` | 스트리밍 용량 유지와 취소(503 대신 대기), 300 이벤트 순서, 끊김 취소 | `streaming_holds_capacity_and_cancels` |
+| `…/state.rs` | Responses 수명, 상태 충돌 409, Files, **큰 업로드 조각**, 헤더 기한 없음·API 계열 충돌 | 같은 이름 |
+| `…/failures.rs` | 502 재실행 없음, 헤더 기한 504, 본문 한도, 메모리 예산, 예산 반납 시점, 전역 503 | 같은 이름 |
+| `…/auth.rs` | 인바운드 키, 범위별 소유, 백엔드 자격 교체 | `actual_binary_authentication_...`(프로세스 안, 환경 맵) |
+| `…/maintenance.rs` | 건강 탐침과 재배정, 큐 표본 폐기 | 같은 이름(기대 둘을 바꿈, 시험 주석) |
+| `…/embeddings.rs`, `…/json_body_idle.rs` | 원본 그대로 | 같은 이름 |
+| `…/multi_server.rs` | 이벤트 엔진 2개에 호출 분산, 전량 응답 | — |
+| `apibond-harness accept` | 실제 프로세스 셋 7 시나리오 | — |
+| `apibond-harness bench` | 원본 대 apibondrust 전송 측정 | `examples/bench.rs` |
+
+계약 시험은 엔진을 프로세스 안에 두고 SDK `Local` 연결기로 붙는다. 게이트웨이와 워커는 실제 프로그램과 같은 `start`로 만든다. 실제 TCP·실제 프로세스는 하네스가 맡는다.
+
+## 원본과 기대가 바뀐 시험
+
+| 시험 | 원본 기대 | 지금 기대 | 근거 |
+| --- | --- | --- | --- |
+| `streaming_holds_capacity_and_cancels` | 같은 세션 두 번째 요청 503 | 대기하다가 첫 클라이언트가 끊으면(취소) 같은 백엔드로 200 | 개념 §5: 용량이 차도 즉시 503을 내지 않는다 |
+| `failed_reassignment_preserves_affinity_when_the_owner_recovers` | 주인 다운 + 다른 백엔드 가득 → 503 | 대기하다가 주인 건강 회복 통지로 주인에게 200 | 같다 |
+| `successful_reassignment_updates_affinity_and_session_counts` | 세션 없는 요청은 표에 안 들어감, 최종 2 | 발급 세션이 표에 들어감, 최종 3, `fresh`는 커서로 server-b | 개념: 세션 id 발급 |
+| `shared_backend_capacity_and_map_lru` | 503 | `Selected::Full` | 같은 이유 |
+
+## 보고서
+
+| 파일 | 내용 |
+| --- | --- |
+| [tests/reports/unit/](../tests/reports/unit/) | fmt·clippy·전체 시험 실행 기록 |
+| [tests/reports/acceptance/](../tests/reports/acceptance/) | 실제 프로세스 인수. 최종: `20261125_220238` 7/7 |
+| [tests/reports/performance/](../tests/reports/performance/) | 원본 대비 측정 |
+
+인수 기록의 경과(지운 것 없음):
+
+* `20261125_215532` 6/7: 이벤트 서버가 Ctrl-C에 종료하지 않았다. 원인은 하네스였다. Git Bash가 물려준 "Ctrl-C 무시" 속성이 자식까지 상속돼 `CTRL_C_EVENT`가 처리기에 닿지 않았다. 실행기(무시 해제 후 실행)로 고쳤다. 이 실행에서 재시작 시나리오의 "재시작"은 실제로 일어나지 않았으므로 증거로 쓰지 않는다.
+* `20261125_215920`, `20261125_220106` 7/7: 워커 재시작의 진행 중 요청이 21~28초 뒤에 1회만 실행됐다. "워커 회수가 늦다"는 가설은 실행 시각 계측(`backend_execution_arrivals_ms` = [18490])으로 기각됐다. 요청 등록 자체가 늦었다: 직전 서버 정상 종료의 `Bye{draining}` 때문에 게이트웨이 생산자가 긴 백오프(상한 30초)로 재접속했다. 시나리오 순서를 바꾸고 이 지연을 별도 관측값으로 기록했다(`20261125_220238`: 8514 ms).

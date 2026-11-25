@@ -1,0 +1,17 @@
+{
+  "listen": "127.0.0.1:7400",
+  "journal": "data/journal",
+  "durability": "scheduled",
+  "credentials": [
+    {
+      "name": "apibond",
+      "token": "apibond-secret-change-me",
+      "methods": ["register_claimable", "register_dispatch", "claim", "complete", "subscribe", "unsubscribe"],
+      "channels": ["apibond.*", "reply.*"]
+    }
+  ],
+  "channels": {
+    "default": { "isolate_after": 5 },
+    "rules": [ { "pattern": "apibond.cancel", "volatile": true } ]
+  }
+}

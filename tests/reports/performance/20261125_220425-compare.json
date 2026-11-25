@@ -1,0 +1,2970 @@
+{
+  "architecture": "x86_64",
+  "binaries": {
+    "apibond (original)": {
+      "path": "F:/dev/apibond/target/release/apibond.exe",
+      "sha256": "b08c2554b4b2e8c173eaeef745682a63b52c317b1bb0930443afbff2a6d7fa17"
+    },
+    "apibond-gateway": {
+      "path": "target/release\\apibond-gateway.exe",
+      "sha256": "8e19463a348af468b32e5f0c62266416034ebb3ec46629052b68ed47f121c59c"
+    },
+    "apibond-worker": {
+      "path": "target/release\\apibond-worker.exe",
+      "sha256": "41abaeb66fc788d6e60dd8997d4a4dca910d59e4fb0d423ad3eb63fe1f9fcded"
+    },
+    "harness": {
+      "path": "F:\\dev\\apibondrust\\target\\release\\apibond-harness.exe",
+      "sha256": "05a38e48d7b24eee631680b32a8060ed309cbd35d8b519a2198dc820030ce35e"
+    },
+    "ruvent-server": {
+      "path": "F:/dev/ruvent/target/release/ruvent-server.exe",
+      "sha256": "4ea1ef944bae166df8e25e42e34d88bb8cdf0865098da3d16885301fa5a4c9c7"
+    }
+  },
+  "configuration": {
+    "apibondrust": {
+      "apibond": {
+        "backends": {
+          "server-a": {
+            "apis": [
+              "openai",
+              "anthropic",
+              "responses"
+            ],
+            "auth": {
+              "scheme": "none"
+            },
+            "base_url": "http://127.0.0.1:63248/v1",
+            "capacity": 256,
+            "cooldown_ms": 3000
+          }
+        },
+        "events": {
+          "parts_dir": "G:\\UserData\\hika0\\Temp\\apibond-bench-20261125_220425\\apibondrust\\parts",
+          "servers": [
+            "127.0.0.1:55660"
+          ],
+          "token_env": "APIBOND_EVENTS_TOKEN"
+        },
+        "inbound_auth": {
+          "mode": "none"
+        },
+        "limits": {
+          "buffered_json_budget_bytes": 3221225472,
+          "max_json_bytes": 67108864,
+          "max_open_requests": 1024,
+          "max_upload_bytes": 536870912
+        },
+        "listen": "127.0.0.1:55661",
+        "models": {
+          "match": {
+            "backends": [
+              {
+                "backend": "server-a",
+                "model": "match"
+              }
+            ]
+          },
+          "raw": {
+            "allow_raw": true,
+            "backends": [
+              {
+                "backend": "server-a",
+                "model": "actual"
+              }
+            ]
+          },
+          "rewrite": {
+            "backends": [
+              {
+                "backend": "server-a",
+                "model": "actual"
+              }
+            ]
+          }
+        },
+        "runtime": {
+          "worker_threads": 8
+        },
+        "schema_version": 1
+      },
+      "event_server": {
+        "channels": {
+          "default": {
+            "isolate_after": 5
+          },
+          "rules": [
+            {
+              "pattern": "apibond.cancel",
+              "volatile": true
+            }
+          ]
+        },
+        "credentials": [
+          {
+            "channels": [
+              "apibond.*",
+              "reply.*"
+            ],
+            "methods": [
+              "register_claimable",
+              "register_dispatch",
+              "claim",
+              "complete",
+              "subscribe",
+              "unsubscribe"
+            ],
+            "name": "apibond",
+            "token": "apibond-harness-token"
+          }
+        ],
+        "durability": "scheduled",
+        "journal": "G:\\UserData\\hika0\\Temp\\apibond-bench-20261125_220425\\apibondrust\\server\\journal",
+        "listen": "127.0.0.1:55660"
+      }
+    },
+    "original": {
+      "apibond": {
+        "backends": {
+          "server-a": {
+            "apis": [
+              "openai",
+              "anthropic",
+              "responses"
+            ],
+            "auth": {
+              "scheme": "none"
+            },
+            "base_url": "http://127.0.0.1:63248/v1",
+            "capacity": 256,
+            "cooldown_ms": 3000
+          }
+        },
+        "inbound_auth": {
+          "mode": "none"
+        },
+        "limits": {
+          "buffered_json_budget_bytes": 3221225472,
+          "max_json_bytes": 67108864,
+          "max_open_requests": 1024,
+          "max_upload_bytes": 536870912
+        },
+        "listen": "127.0.0.1:63272",
+        "models": {
+          "match": {
+            "backends": [
+              {
+                "backend": "server-a",
+                "model": "match"
+              }
+            ]
+          },
+          "raw": {
+            "allow_raw": true,
+            "backends": [
+              {
+                "backend": "server-a",
+                "model": "actual"
+              }
+            ]
+          },
+          "rewrite": {
+            "backends": [
+              {
+                "backend": "server-a",
+                "model": "actual"
+              }
+            ]
+          }
+        },
+        "runtime": {
+          "worker_threads": 8
+        },
+        "schema_version": 1
+      }
+    }
+  },
+  "fixture": true,
+  "harness_worker_threads": 8,
+  "host_logical_cores": 48,
+  "platform": "windows",
+  "results": [
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 6623.853116057151,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.14400000000000002,
+          "p95": 0.19770000000000001,
+          "p99": 0.2641
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 0.1382,
+          "p95": 0.189,
+          "p99": 0.2577
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 0.1447,
+          "p95": 0.1983,
+          "p99": 0.2647
+        }
+      },
+      "kind": "json",
+      "mode": "match",
+      "payload_data_bytes": 1024,
+      "proxy": {
+        "batch_requests_per_sec": 3245.3908477442656,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.28259999999999996,
+          "p95": 0.3515,
+          "p99": 0.39849999999999997
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 0.2806,
+          "p95": 0.34850000000000003,
+          "p99": 0.3969
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 0.30410000000000004,
+          "p95": 0.3883,
+          "p99": 0.4304
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 0.078125,
+          "peak_working_set_bytes": 8273920,
+          "pid": 25256,
+          "working_set_bytes": 8273920
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 43651.74095419978,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.7494,
+          "p95": 0.9856999999999999,
+          "p99": 1.0157
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 0.7477,
+          "p95": 0.9848999999999999,
+          "p99": 1.0151
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 0.75,
+          "p95": 0.9863999999999999,
+          "p99": 1.0161
+        }
+      },
+      "kind": "json",
+      "mode": "match",
+      "payload_data_bytes": 1024,
+      "proxy": {
+        "batch_requests_per_sec": 25572.126382243354,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 1.2548,
+          "p95": 1.7224,
+          "p99": 1.8886
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 1.254,
+          "p95": 1.7212,
+          "p99": 1.8848999999999998
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 1.3111,
+          "p95": 1.7958,
+          "p99": 1.9327
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 0.328125,
+          "peak_working_set_bytes": 13942784,
+          "pid": 25256,
+          "working_set_bytes": 13340672
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 6218.739296359365,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.1565,
+          "p95": 0.2011,
+          "p99": 0.2278
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 0.1495,
+          "p95": 0.1938,
+          "p99": 0.2141
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 0.1572,
+          "p95": 0.2027,
+          "p99": 0.22949999999999998
+        }
+      },
+      "kind": "json",
+      "mode": "rewrite",
+      "payload_data_bytes": 1024,
+      "proxy": {
+        "batch_requests_per_sec": 2965.884221611798,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.30610000000000004,
+          "p95": 0.40049999999999997,
+          "p99": 0.44260000000000005
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 0.3037,
+          "p95": 0.3983,
+          "p99": 0.433
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 0.3303,
+          "p95": 0.42660000000000003,
+          "p99": 0.4736
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 0.375,
+          "peak_working_set_bytes": 13942784,
+          "pid": 25256,
+          "working_set_bytes": 13377536
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 46517.54401904312,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.6653,
+          "p95": 0.9564,
+          "p99": 1.0395
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 0.6647,
+          "p95": 0.9556,
+          "p99": 1.0373999999999999
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 0.6658000000000001,
+          "p95": 0.9567,
+          "p99": 1.0408
+        }
+      },
+      "kind": "json",
+      "mode": "rewrite",
+      "payload_data_bytes": 1024,
+      "proxy": {
+        "batch_requests_per_sec": 26207.489609139862,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 1.1846,
+          "p95": 1.802,
+          "p99": 2.0117
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 1.1836,
+          "p95": 1.7917,
+          "p99": 2.0103
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 1.2668,
+          "p95": 1.8473000000000002,
+          "p99": 2.0656
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 0.5,
+          "peak_working_set_bytes": 13942784,
+          "pid": 25256,
+          "working_set_bytes": 13864960
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 7152.1965065990225,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.131,
+          "p95": 0.1871,
+          "p99": 0.2173
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 0.1256,
+          "p95": 0.17880000000000001,
+          "p99": 0.21159999999999998
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 0.1315,
+          "p95": 0.18789999999999998,
+          "p99": 0.2185
+        }
+      },
+      "kind": "json",
+      "mode": "raw",
+      "payload_data_bytes": 1024,
+      "proxy": {
+        "batch_requests_per_sec": 3645.690181843038,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.25270000000000004,
+          "p95": 0.335,
+          "p99": 0.3799
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 0.2517,
+          "p95": 0.33349999999999996,
+          "p99": 0.3724
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 0.275,
+          "p95": 0.36479999999999996,
+          "p99": 0.4149
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 0.53125,
+          "peak_working_set_bytes": 13942784,
+          "pid": 25256,
+          "working_set_bytes": 13873152
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 42295.872848032246,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.7266,
+          "p95": 1.1145,
+          "p99": 1.158
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 0.7216,
+          "p95": 1.1135,
+          "p99": 1.1561
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 0.7271,
+          "p95": 1.1152,
+          "p99": 1.1582999999999999
+        }
+      },
+      "kind": "json",
+      "mode": "raw",
+      "payload_data_bytes": 1024,
+      "proxy": {
+        "batch_requests_per_sec": 24346.635218929507,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 1.2699,
+          "p95": 1.7346,
+          "p99": 1.8358
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 1.2659,
+          "p95": 1.7324,
+          "p99": 1.8342
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 1.328,
+          "p95": 1.7933000000000001,
+          "p99": 1.8827
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 0.53125,
+          "peak_working_set_bytes": 13991936,
+          "pid": 25256,
+          "working_set_bytes": 13991936
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 98.09357437274717,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 8.0563,
+          "p95": 23.8566,
+          "p99": 27.107699999999998
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 8.0447,
+          "p95": 23.8487,
+          "p99": 27.0968
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 8.057500000000001,
+          "p95": 23.858,
+          "p99": 27.109399999999997
+        }
+      },
+      "kind": "json",
+      "mode": "match",
+      "payload_data_bytes": 1048576,
+      "proxy": {
+        "batch_requests_per_sec": 76.53846881743544,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 9.2429,
+          "p95": 29.409000000000002,
+          "p99": 31.8925
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 9.2363,
+          "p95": 29.4026,
+          "p99": 31.884999999999998
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 9.2782,
+          "p95": 29.4373,
+          "p99": 31.9425
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 2.46875,
+          "peak_working_set_bytes": 16949248,
+          "pid": 25256,
+          "working_set_bytes": 14659584
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 1543.5513619730448,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 25.6301,
+          "p95": 32.9792,
+          "p99": 46.306
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 25.629099999999998,
+          "p95": 32.967200000000005,
+          "p99": 46.294799999999995
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 25.6305,
+          "p95": 33.1593,
+          "p99": 46.3067
+        }
+      },
+      "kind": "json",
+      "mode": "match",
+      "payload_data_bytes": 1048576,
+      "proxy": {
+        "batch_requests_per_sec": 935.1861221301933,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 60.3465,
+          "p95": 67.0907,
+          "p99": 68.0579
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 60.341300000000004,
+          "p95": 67.0876,
+          "p99": 68.0564
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 60.382400000000004,
+          "p95": 67.1222,
+          "p99": 68.0778
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 6.21875,
+          "peak_working_set_bytes": 105684992,
+          "pid": 25256,
+          "working_set_bytes": 35188736
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 121.94009549910058,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 2.7418,
+          "p95": 22.668,
+          "p99": 25.5873
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 2.7321,
+          "p95": 22.654400000000003,
+          "p99": 25.5757
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 2.7429,
+          "p95": 22.669600000000003,
+          "p99": 25.589000000000002
+        }
+      },
+      "kind": "json",
+      "mode": "rewrite",
+      "payload_data_bytes": 1048576,
+      "proxy": {
+        "batch_requests_per_sec": 117.31455616099846,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 4.6714,
+          "p95": 23.266599999999997,
+          "p99": 27.3257
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 4.6657,
+          "p95": 23.259800000000002,
+          "p99": 27.3154
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 4.7379,
+          "p95": 23.2968,
+          "p99": 27.3435
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 7.40625,
+          "peak_working_set_bytes": 105684992,
+          "pid": 25256,
+          "working_set_bytes": 37261312
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 1683.128673214651,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 25.371100000000002,
+          "p95": 30.5379,
+          "p99": 39.811
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 25.3699,
+          "p95": 30.5304,
+          "p99": 39.803900000000006
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 25.3715,
+          "p95": 30.5387,
+          "p99": 39.8115
+        }
+      },
+      "kind": "json",
+      "mode": "rewrite",
+      "payload_data_bytes": 1048576,
+      "proxy": {
+        "batch_requests_per_sec": 852.8543134939209,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 56.077799999999996,
+          "p95": 64.804,
+          "p99": 67.6518
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 56.0739,
+          "p95": 64.8009,
+          "p99": 67.64439999999999
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 56.1245,
+          "p95": 64.843,
+          "p99": 67.68209999999999
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 11.265625,
+          "peak_working_set_bytes": 105684992,
+          "pid": 25256,
+          "working_set_bytes": 34074624
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 132.52703059624633,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 2.7244,
+          "p95": 21.7638,
+          "p99": 25.626099999999997
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 2.7142999999999997,
+          "p95": 21.748,
+          "p99": 25.6183
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 2.7258,
+          "p95": 21.7653,
+          "p99": 25.6267
+        }
+      },
+      "kind": "json",
+      "mode": "raw",
+      "payload_data_bytes": 1048576,
+      "proxy": {
+        "batch_requests_per_sec": 129.34004042280452,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 3.5658,
+          "p95": 19.6564,
+          "p99": 26.5593
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 3.5574,
+          "p95": 19.648200000000003,
+          "p99": 26.549300000000002
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 3.6020000000000003,
+          "p95": 19.6898,
+          "p99": 26.6103
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 11.734375,
+          "peak_working_set_bytes": 105684992,
+          "pid": 25256,
+          "working_set_bytes": 38744064
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 1462.4309486949517,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 26.0761,
+          "p95": 33.0689,
+          "p99": 47.448499999999996
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 26.064,
+          "p95": 33.0661,
+          "p99": 47.4354
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 26.0769,
+          "p95": 33.0698,
+          "p99": 47.451
+        }
+      },
+      "kind": "json",
+      "mode": "raw",
+      "payload_data_bytes": 1048576,
+      "proxy": {
+        "batch_requests_per_sec": 923.9972554394022,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 52.2644,
+          "p95": 62.6307,
+          "p99": 64.7123
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 52.2556,
+          "p95": 62.629099999999994,
+          "p99": 64.7065
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 52.2962,
+          "p95": 62.6704,
+          "p99": 64.7452
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 14.84375,
+          "peak_working_set_bytes": 105684992,
+          "pid": 25256,
+          "working_set_bytes": 36200448
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 25.78101053746438,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 39.9434,
+          "p95": 50.5725,
+          "p99": 55.7257
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 39.935900000000004,
+          "p95": 50.5633,
+          "p99": 55.7136
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 39.944,
+          "p95": 50.5732,
+          "p99": 55.727199999999996
+        }
+      },
+      "kind": "json",
+      "mode": "match",
+      "payload_data_bytes": 16777216,
+      "proxy": {
+        "batch_requests_per_sec": 13.954634964410666,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 72.61489999999999,
+          "p95": 82.3879,
+          "p99": 85.6926
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 72.6113,
+          "p95": 82.3783,
+          "p99": 85.6808
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 72.6544,
+          "p95": 82.427,
+          "p99": 85.73830000000001
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 18.265625,
+          "peak_working_set_bytes": 105684992,
+          "pid": 25256,
+          "working_set_bytes": 63418368
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 131.82981430122783,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 432.1004,
+          "p95": 480.9559,
+          "p99": 484.0321
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 432.0948,
+          "p95": 480.9402,
+          "p99": 484.0202
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 432.1019,
+          "p95": 480.9587,
+          "p99": 484.03380000000004
+        }
+      },
+      "kind": "json",
+      "mode": "match",
+      "payload_data_bytes": 16777216,
+      "proxy": {
+        "batch_requests_per_sec": 57.66403187091042,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 1014.4019,
+          "p95": 1105.4125,
+          "p99": 1106.5007
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 1014.3913,
+          "p95": 1105.4018,
+          "p99": 1106.4973
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 1014.4767999999999,
+          "p95": 1105.4398,
+          "p99": 1106.5426
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 55.21875,
+          "peak_working_set_bytes": 1315725312,
+          "pid": 25256,
+          "working_set_bytes": 242421760
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 25.639441665903497,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 40.1426,
+          "p95": 52.9409,
+          "p99": 55.353
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 40.1347,
+          "p95": 52.9303,
+          "p99": 55.3412
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 40.1436,
+          "p95": 52.9431,
+          "p99": 55.355000000000004
+        }
+      },
+      "kind": "json",
+      "mode": "rewrite",
+      "payload_data_bytes": 16777216,
+      "proxy": {
+        "batch_requests_per_sec": 15.108599789032015,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 65.17660000000001,
+          "p95": 79.4355,
+          "p99": 80.8241
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 65.1741,
+          "p95": 79.4243,
+          "p99": 80.8109
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 65.20479999999999,
+          "p95": 79.4779,
+          "p99": 80.8763
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 58.75,
+          "peak_working_set_bytes": 1315725312,
+          "pid": 25256,
+          "working_set_bytes": 88743936
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 126.09048568478954,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 438.5072,
+          "p95": 504.5332,
+          "p99": 506.1057
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 438.49870000000004,
+          "p95": 504.52169999999995,
+          "p99": 506.0956
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 438.5082,
+          "p95": 504.5345,
+          "p99": 506.10690000000005
+        }
+      },
+      "kind": "json",
+      "mode": "rewrite",
+      "payload_data_bytes": 16777216,
+      "proxy": {
+        "batch_requests_per_sec": 56.52648128748247,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 1078.7688,
+          "p95": 1125.2515,
+          "p99": 1127.4115
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 1078.7585,
+          "p95": 1125.2496,
+          "p99": 1127.4054
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 1078.7742,
+          "p95": 1125.2740000000001,
+          "p99": 1127.4339
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 96.6875,
+          "peak_working_set_bytes": 1413758976,
+          "pid": 25256,
+          "working_set_bytes": 305090560
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 25.31811519449672,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 39.541399999999996,
+          "p95": 50.634,
+          "p99": 52.0316
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 39.5282,
+          "p95": 50.6203,
+          "p99": 52.022800000000004
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 39.5432,
+          "p95": 50.6355,
+          "p99": 52.0322
+        }
+      },
+      "kind": "json",
+      "mode": "raw",
+      "payload_data_bytes": 16777216,
+      "proxy": {
+        "batch_requests_per_sec": 9.792561267503842,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 80.1164,
+          "p95": 227.001,
+          "p99": 262.3197
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 80.1133,
+          "p95": 226.98409999999998,
+          "p99": 262.3167
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 80.18079999999999,
+          "p95": 227.0798,
+          "p99": 262.3619
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 99.796875,
+          "peak_working_set_bytes": 1413758976,
+          "pid": 25256,
+          "working_set_bytes": 305082368
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 126.43948388983169,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 480.4511,
+          "p95": 504.99910000000006,
+          "p99": 505.49659999999994
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 480.4434,
+          "p95": 504.9905,
+          "p99": 505.49180000000007
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 480.4525,
+          "p95": 505.0,
+          "p99": 505.49719999999996
+        }
+      },
+      "kind": "json",
+      "mode": "raw",
+      "payload_data_bytes": 16777216,
+      "proxy": {
+        "batch_requests_per_sec": 58.47068462593745,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 831.7067999999999,
+          "p95": 1088.9648,
+          "p99": 1090.5104999999999
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 831.6957,
+          "p95": 1088.962,
+          "p99": 1090.5015
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 831.7584999999999,
+          "p95": 1089.0096,
+          "p99": 1090.5461
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 133.296875,
+          "peak_working_set_bytes": 1413758976,
+          "pid": 25256,
+          "working_set_bytes": 253095936
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 1.2868882826415384,
+        "emission_to_receive_ms": {
+          "p50": 0.126,
+          "p95": 0.165,
+          "p99": 0.183
+        },
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.33080000000000004,
+          "p95": 0.3893,
+          "p99": 0.3893
+        },
+        "inter_chunk_ms": {
+          "p50": 15.5507,
+          "p95": 16.1589,
+          "p99": 16.5263
+        },
+        "producer_inter_chunk_ms": {
+          "p50": 15.551,
+          "p95": 16.174,
+          "p99": 16.566
+        },
+        "response_headers_ms": {
+          "p50": 0.3278,
+          "p95": 0.3807,
+          "p99": 0.3807
+        },
+        "samples": 10,
+        "total_ms": {
+          "p50": 777.9175,
+          "p95": 784.9339,
+          "p99": 784.9339
+        }
+      },
+      "kind": "sse",
+      "producer_chunks": 50,
+      "producer_delay_ms": 2,
+      "proxy": {
+        "batch_requests_per_sec": 1.283749435679795,
+        "emission_to_receive_ms": {
+          "p50": 0.207,
+          "p95": 0.264,
+          "p99": 0.293
+        },
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.7236,
+          "p95": 0.7842,
+          "p99": 0.7842
+        },
+        "inter_chunk_ms": {
+          "p50": 15.5379,
+          "p95": 16.175700000000003,
+          "p99": 16.5637
+        },
+        "producer_inter_chunk_ms": {
+          "p50": 15.543,
+          "p95": 16.176,
+          "p99": 16.57
+        },
+        "response_headers_ms": {
+          "p50": 0.7162,
+          "p95": 0.7758,
+          "p99": 0.7758
+        },
+        "samples": 10,
+        "total_ms": {
+          "p50": 778.9596,
+          "p95": 783.2384999999999,
+          "p99": 783.2384999999999
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 133.453125,
+          "peak_working_set_bytes": 1413758976,
+          "pid": 25256,
+          "working_set_bytes": 252964864
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 81.75881609146359,
+        "emission_to_receive_ms": {
+          "p50": 0.209,
+          "p95": 0.395,
+          "p99": 0.481
+        },
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.8019000000000001,
+          "p95": 1.1073000000000002,
+          "p99": 1.2164000000000001
+        },
+        "inter_chunk_ms": {
+          "p50": 15.6302,
+          "p95": 16.2763,
+          "p99": 16.5399
+        },
+        "producer_inter_chunk_ms": {
+          "p50": 15.623,
+          "p95": 16.183,
+          "p99": 16.478
+        },
+        "response_headers_ms": {
+          "p50": 0.8004,
+          "p95": 1.1061999999999999,
+          "p99": 1.2151
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 781.9193,
+          "p95": 782.3019,
+          "p99": 782.3266
+        }
+      },
+      "kind": "sse",
+      "producer_chunks": 50,
+      "producer_delay_ms": 2,
+      "proxy": {
+        "batch_requests_per_sec": 81.99407541558826,
+        "emission_to_receive_ms": {
+          "p50": 0.535,
+          "p95": 0.95,
+          "p99": 1.074
+        },
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 1.7097,
+          "p95": 2.3314999999999997,
+          "p99": 2.4991000000000003
+        },
+        "inter_chunk_ms": {
+          "p50": 15.6143,
+          "p95": 16.467599999999997,
+          "p99": 16.8043
+        },
+        "producer_inter_chunk_ms": {
+          "p50": 15.584,
+          "p95": 16.188,
+          "p99": 16.322
+        },
+        "response_headers_ms": {
+          "p50": 1.7080000000000002,
+          "p95": 2.3282,
+          "p99": 2.4983
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 779.3628,
+          "p95": 779.9109,
+          "p99": 780.1270000000001
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 133.453125,
+          "peak_working_set_bytes": 1413758976,
+          "pid": 25256,
+          "working_set_bytes": 252968960
+        }
+      ],
+      "target": "original"
+    },
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 5975.095986649397,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.1618,
+          "p95": 0.22139999999999999,
+          "p99": 0.2475
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 0.1545,
+          "p95": 0.211,
+          "p99": 0.2376
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 0.1629,
+          "p95": 0.2223,
+          "p99": 0.24830000000000002
+        }
+      },
+      "kind": "json",
+      "mode": "match",
+      "payload_data_bytes": 1024,
+      "proxy": {
+        "batch_requests_per_sec": 1324.6808217781675,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.7575000000000001,
+          "p95": 0.9162,
+          "p99": 1.0001
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 0.7493000000000001,
+          "p95": 0.9060999999999999,
+          "p99": 0.9927
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 0.758,
+          "p95": 0.9175,
+          "p99": 1.0006
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 0.1875,
+          "peak_working_set_bytes": 8491008,
+          "pid": 59064,
+          "working_set_bytes": 8491008
+        },
+        {
+          "cpu_seconds": 0.140625,
+          "peak_working_set_bytes": 9150464,
+          "pid": 59208,
+          "working_set_bytes": 9150464
+        },
+        {
+          "cpu_seconds": 0.171875,
+          "peak_working_set_bytes": 7602176,
+          "pid": 51552,
+          "working_set_bytes": 7602176
+        }
+      ],
+      "target": "apibondrust"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 42943.65323000016,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.716,
+          "p95": 0.9592,
+          "p99": 0.9944999999999999
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 0.7098,
+          "p95": 0.9583,
+          "p99": 0.9936
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 0.7166,
+          "p95": 0.9594,
+          "p99": 0.995
+        }
+      },
+      "kind": "json",
+      "mode": "match",
+      "payload_data_bytes": 1024,
+      "proxy": {
+        "batch_requests_per_sec": 20472.302414292226,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 1.8565999999999998,
+          "p95": 2.5037000000000003,
+          "p99": 2.5665
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 1.8239,
+          "p95": 2.4242,
+          "p99": 2.5643
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 1.8572,
+          "p95": 2.5042,
+          "p99": 2.5673
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 0.21875,
+          "peak_working_set_bytes": 9383936,
+          "pid": 59064,
+          "working_set_bytes": 9125888
+        },
+        {
+          "cpu_seconds": 0.15625,
+          "peak_working_set_bytes": 13328384,
+          "pid": 59208,
+          "working_set_bytes": 13328384
+        },
+        {
+          "cpu_seconds": 0.296875,
+          "peak_working_set_bytes": 12226560,
+          "pid": 51552,
+          "working_set_bytes": 11096064
+        }
+      ],
+      "target": "apibondrust"
+    },
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 6183.798929912914,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.1553,
+          "p95": 0.2054,
+          "p99": 0.3105
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 0.1479,
+          "p95": 0.1993,
+          "p99": 0.2968
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 0.156,
+          "p95": 0.2061,
+          "p99": 0.3117
+        }
+      },
+      "kind": "json",
+      "mode": "rewrite",
+      "payload_data_bytes": 1024,
+      "proxy": {
+        "batch_requests_per_sec": 1393.2132013481519,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.7071,
+          "p95": 0.8793,
+          "p99": 0.9831
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 0.7009,
+          "p95": 0.8702,
+          "p99": 0.9771999999999998
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 0.7077,
+          "p95": 0.8802,
+          "p99": 0.9836999999999999
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 0.390625,
+          "peak_working_set_bytes": 9383936,
+          "pid": 59064,
+          "working_set_bytes": 9175040
+        },
+        {
+          "cpu_seconds": 0.21875,
+          "peak_working_set_bytes": 13586432,
+          "pid": 59208,
+          "working_set_bytes": 13586432
+        },
+        {
+          "cpu_seconds": 0.328125,
+          "peak_working_set_bytes": 12226560,
+          "pid": 51552,
+          "working_set_bytes": 11341824
+        }
+      ],
+      "target": "apibondrust"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 41802.06071096161,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.7525000000000001,
+          "p95": 1.1586999999999998,
+          "p99": 1.2386000000000001
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 0.7517999999999999,
+          "p95": 1.1531,
+          "p99": 1.2378
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 0.7532,
+          "p95": 1.159,
+          "p99": 1.2389000000000001
+        }
+      },
+      "kind": "json",
+      "mode": "rewrite",
+      "payload_data_bytes": 1024,
+      "proxy": {
+        "batch_requests_per_sec": 19847.884572146282,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 1.7557,
+          "p95": 2.428,
+          "p99": 2.6808
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 1.7503,
+          "p95": 2.4196999999999997,
+          "p99": 2.5676
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 1.7559,
+          "p95": 2.4287,
+          "p99": 2.6816
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 0.421875,
+          "peak_working_set_bytes": 9842688,
+          "pid": 59064,
+          "working_set_bytes": 9486336
+        },
+        {
+          "cpu_seconds": 0.34375,
+          "peak_working_set_bytes": 14086144,
+          "pid": 59208,
+          "working_set_bytes": 14086144
+        },
+        {
+          "cpu_seconds": 0.328125,
+          "peak_working_set_bytes": 12414976,
+          "pid": 51552,
+          "working_set_bytes": 11505664
+        }
+      ],
+      "target": "apibondrust"
+    },
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 6340.117589368416,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.1536,
+          "p95": 0.2063,
+          "p99": 0.2317
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 0.1466,
+          "p95": 0.1975,
+          "p99": 0.2228
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 0.15410000000000001,
+          "p95": 0.2071,
+          "p99": 0.2325
+        }
+      },
+      "kind": "json",
+      "mode": "raw",
+      "payload_data_bytes": 1024,
+      "proxy": {
+        "batch_requests_per_sec": 1432.5893941378004,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.6919,
+          "p95": 0.8260000000000001,
+          "p99": 0.9166000000000001
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 0.6833,
+          "p95": 0.8159000000000001,
+          "p99": 0.909
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 0.6925,
+          "p95": 0.8269,
+          "p99": 0.9175
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 0.5625,
+          "peak_working_set_bytes": 9842688,
+          "pid": 59064,
+          "working_set_bytes": 9515008
+        },
+        {
+          "cpu_seconds": 0.4375,
+          "peak_working_set_bytes": 14336000,
+          "pid": 59208,
+          "working_set_bytes": 14336000
+        },
+        {
+          "cpu_seconds": 0.40625,
+          "peak_working_set_bytes": 12414976,
+          "pid": 51552,
+          "working_set_bytes": 11575296
+        }
+      ],
+      "target": "apibondrust"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 39853.04190796438,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.7682,
+          "p95": 1.0002,
+          "p99": 1.0869
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 0.7631,
+          "p95": 0.9985,
+          "p99": 1.0855000000000001
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 0.7688,
+          "p95": 1.0013,
+          "p99": 1.0876
+        }
+      },
+      "kind": "json",
+      "mode": "raw",
+      "payload_data_bytes": 1024,
+      "proxy": {
+        "batch_requests_per_sec": 21555.89797997659,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 1.6505999999999998,
+          "p95": 2.083,
+          "p99": 2.1824000000000003
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 1.6406999999999998,
+          "p95": 2.0677,
+          "p99": 2.1684
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 1.6518,
+          "p95": 2.0835,
+          "p99": 2.1829
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 0.59375,
+          "peak_working_set_bytes": 10264576,
+          "pid": 59064,
+          "working_set_bytes": 10256384
+        },
+        {
+          "cpu_seconds": 0.53125,
+          "peak_working_set_bytes": 14532608,
+          "pid": 59208,
+          "working_set_bytes": 14532608
+        },
+        {
+          "cpu_seconds": 0.453125,
+          "peak_working_set_bytes": 12640256,
+          "pid": 51552,
+          "working_set_bytes": 11952128
+        }
+      ],
+      "target": "apibondrust"
+    },
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 109.0998943350477,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 4.2062,
+          "p95": 24.5813,
+          "p99": 26.302
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 4.2001,
+          "p95": 24.568099999999998,
+          "p99": 26.2953
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 4.2067,
+          "p95": 24.5831,
+          "p99": 26.302699999999998
+        }
+      },
+      "kind": "json",
+      "mode": "match",
+      "payload_data_bytes": 1048576,
+      "proxy": {
+        "batch_requests_per_sec": 40.13619653880178,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 23.4137,
+          "p95": 48.0405,
+          "p99": 53.1535
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 23.4065,
+          "p95": 48.026399999999995,
+          "p99": 53.1482
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 23.414299999999997,
+          "p95": 48.0421,
+          "p99": 53.153999999999996
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 1.65625,
+          "peak_working_set_bytes": 14532608,
+          "pid": 59064,
+          "working_set_bytes": 10289152
+        },
+        {
+          "cpu_seconds": 1.234375,
+          "peak_working_set_bytes": 15593472,
+          "pid": 59208,
+          "working_set_bytes": 14540800
+        },
+        {
+          "cpu_seconds": 1.546875,
+          "peak_working_set_bytes": 14880768,
+          "pid": 51552,
+          "working_set_bytes": 12193792
+        }
+      ],
+      "target": "apibondrust"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 1557.4987786410943,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 25.7428,
+          "p95": 29.6646,
+          "p99": 41.4423
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 25.742,
+          "p95": 29.657,
+          "p99": 41.4321
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 25.743100000000002,
+          "p95": 29.6653,
+          "p99": 41.444
+        }
+      },
+      "kind": "json",
+      "mode": "match",
+      "payload_data_bytes": 1048576,
+      "proxy": {
+        "batch_requests_per_sec": 236.22085025480482,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 192.9174,
+          "p95": 262.2896,
+          "p99": 277.93469999999996
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 192.90630000000002,
+          "p95": 262.2831,
+          "p99": 277.92499999999995
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 192.9185,
+          "p95": 262.2898,
+          "p99": 277.9369
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 3.84375,
+          "peak_working_set_bytes": 209567744,
+          "pid": 59064,
+          "working_set_bytes": 10514432
+        },
+        {
+          "cpu_seconds": 3.15625,
+          "peak_working_set_bytes": 39297024,
+          "pid": 59208,
+          "working_set_bytes": 14565376
+        },
+        {
+          "cpu_seconds": 3.765625,
+          "peak_working_set_bytes": 128032768,
+          "pid": 51552,
+          "working_set_bytes": 27758592
+        }
+      ],
+      "target": "apibondrust"
+    },
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 116.72674142163325,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 3.6995999999999998,
+          "p95": 24.4511,
+          "p99": 26.4886
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 3.69,
+          "p95": 24.4347,
+          "p99": 26.4732
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 3.7004,
+          "p95": 24.4528,
+          "p99": 26.4906
+        }
+      },
+      "kind": "json",
+      "mode": "rewrite",
+      "payload_data_bytes": 1048576,
+      "proxy": {
+        "batch_requests_per_sec": 38.98561500858461,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 24.355999999999998,
+          "p95": 47.6154,
+          "p99": 50.880799999999994
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 24.3457,
+          "p95": 47.6051,
+          "p99": 50.8733
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 24.3569,
+          "p95": 47.616400000000006,
+          "p99": 50.882
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 5.328125,
+          "peak_working_set_bytes": 209567744,
+          "pid": 59064,
+          "working_set_bytes": 10469376
+        },
+        {
+          "cpu_seconds": 3.921875,
+          "peak_working_set_bytes": 39297024,
+          "pid": 59208,
+          "working_set_bytes": 14520320
+        },
+        {
+          "cpu_seconds": 4.65625,
+          "peak_working_set_bytes": 128032768,
+          "pid": 51552,
+          "working_set_bytes": 29593600
+        }
+      ],
+      "target": "apibondrust"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 1506.556758643134,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 24.7321,
+          "p95": 29.8595,
+          "p99": 39.7628
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 24.7313,
+          "p95": 29.851,
+          "p99": 39.7547
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 24.7323,
+          "p95": 29.8608,
+          "p99": 39.7635
+        }
+      },
+      "kind": "json",
+      "mode": "rewrite",
+      "payload_data_bytes": 1048576,
+      "proxy": {
+        "batch_requests_per_sec": 234.44655456519186,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 179.5403,
+          "p95": 278.2964,
+          "p99": 294.0295
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 179.5301,
+          "p95": 278.2867,
+          "p99": 294.01899999999995
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 179.5419,
+          "p95": 278.2978,
+          "p99": 294.03020000000004
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 7.375,
+          "peak_working_set_bytes": 209567744,
+          "pid": 59064,
+          "working_set_bytes": 10645504
+        },
+        {
+          "cpu_seconds": 5.984375,
+          "peak_working_set_bytes": 39297024,
+          "pid": 59208,
+          "working_set_bytes": 14565376
+        },
+        {
+          "cpu_seconds": 7.171875,
+          "peak_working_set_bytes": 176726016,
+          "pid": 51552,
+          "working_set_bytes": 28217344
+        }
+      ],
+      "target": "apibondrust"
+    },
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 133.57057415206947,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 2.1001000000000003,
+          "p95": 23.5597,
+          "p99": 25.7852
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 2.0924,
+          "p95": 23.5529,
+          "p99": 25.7773
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 2.1007000000000002,
+          "p95": 23.560299999999998,
+          "p99": 25.7859
+        }
+      },
+      "kind": "json",
+      "mode": "raw",
+      "payload_data_bytes": 1048576,
+      "proxy": {
+        "batch_requests_per_sec": 34.692316286161514,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 29.9244,
+          "p95": 50.7258,
+          "p99": 58.4044
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 29.9121,
+          "p95": 50.7178,
+          "p99": 58.3904
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 29.9266,
+          "p95": 50.7266,
+          "p99": 58.405899999999995
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 8.765625,
+          "peak_working_set_bytes": 209567744,
+          "pid": 59064,
+          "working_set_bytes": 10653696
+        },
+        {
+          "cpu_seconds": 7.03125,
+          "peak_working_set_bytes": 39297024,
+          "pid": 59208,
+          "working_set_bytes": 14565376
+        },
+        {
+          "cpu_seconds": 8.34375,
+          "peak_working_set_bytes": 176726016,
+          "pid": 51552,
+          "working_set_bytes": 43204608
+        }
+      ],
+      "target": "apibondrust"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 1476.0036969280095,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 25.8424,
+          "p95": 31.7073,
+          "p99": 46.3129
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 25.841099999999997,
+          "p95": 31.7042,
+          "p99": 46.303200000000004
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 25.8431,
+          "p95": 31.8544,
+          "p99": 46.314
+        }
+      },
+      "kind": "json",
+      "mode": "raw",
+      "payload_data_bytes": 1048576,
+      "proxy": {
+        "batch_requests_per_sec": 277.8587897751873,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 167.5713,
+          "p95": 246.1624,
+          "p99": 264.9119
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 167.565,
+          "p95": 246.1524,
+          "p99": 264.8982
+        },
+        "samples": 256,
+        "total_ms": {
+          "p50": 167.5721,
+          "p95": 246.1636,
+          "p99": 264.9134
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 10.84375,
+          "peak_working_set_bytes": 209567744,
+          "pid": 59064,
+          "working_set_bytes": 10866688
+        },
+        {
+          "cpu_seconds": 9.015625,
+          "peak_working_set_bytes": 39297024,
+          "pid": 59208,
+          "working_set_bytes": 14626816
+        },
+        {
+          "cpu_seconds": 10.453125,
+          "peak_working_set_bytes": 176726016,
+          "pid": 51552,
+          "working_set_bytes": 39096320
+        }
+      ],
+      "target": "apibondrust"
+    },
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 26.797283324913128,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 36.013999999999996,
+          "p95": 51.0228,
+          "p99": 53.5876
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 35.9994,
+          "p95": 51.0102,
+          "p99": 53.580999999999996
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 36.015699999999995,
+          "p95": 51.025099999999995,
+          "p99": 53.5884
+        }
+      },
+      "kind": "json",
+      "mode": "match",
+      "payload_data_bytes": 16777216,
+      "proxy": {
+        "batch_requests_per_sec": 5.8124134733706025,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 168.44490000000002,
+          "p95": 201.926,
+          "p99": 208.2079
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 168.4311,
+          "p95": 201.9178,
+          "p99": 208.1958
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 168.4466,
+          "p95": 201.927,
+          "p99": 208.2093
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 15.21875,
+          "peak_working_set_bytes": 209567744,
+          "pid": 59064,
+          "working_set_bytes": 10870784
+        },
+        {
+          "cpu_seconds": 15.109375,
+          "peak_working_set_bytes": 40873984,
+          "pid": 59208,
+          "working_set_bytes": 15687680
+        },
+        {
+          "cpu_seconds": 13.171875,
+          "peak_working_set_bytes": 176726016,
+          "pid": 51552,
+          "working_set_bytes": 64602112
+        }
+      ],
+      "target": "apibondrust"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 132.69449228702896,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 345.7228,
+          "p95": 476.5923,
+          "p99": 480.9348
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 345.71639999999996,
+          "p95": 476.5854,
+          "p99": 480.9249
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 345.72380000000004,
+          "p95": 476.5938,
+          "p99": 480.9362
+        }
+      },
+      "kind": "json",
+      "mode": "match",
+      "payload_data_bytes": 16777216,
+      "proxy": {
+        "batch_requests_per_sec": 13.298699088008462,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 3932.0146,
+          "p95": 4791.6428,
+          "p99": 4806.4154
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 3932.002,
+          "p95": 4791.6350999999995,
+          "p99": 4806.4015
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 3932.0157999999997,
+          "p95": 4791.6438,
+          "p99": 4806.4223999999995
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 34.734375,
+          "peak_working_set_bytes": 262688768,
+          "pid": 59064,
+          "working_set_bytes": 10698752
+        },
+        {
+          "cpu_seconds": 47.875,
+          "peak_working_set_bytes": 110702592,
+          "pid": 59208,
+          "working_set_bytes": 17424384
+        },
+        {
+          "cpu_seconds": 37.109375,
+          "peak_working_set_bytes": 1574981632,
+          "pid": 51552,
+          "working_set_bytes": 228761600
+        }
+      ],
+      "target": "apibondrust"
+    },
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 26.704845694394415,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 36.178000000000004,
+          "p95": 51.7208,
+          "p99": 55.929100000000005
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 36.165099999999995,
+          "p95": 51.7091,
+          "p99": 55.916199999999996
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 36.179500000000004,
+          "p95": 51.7215,
+          "p99": 55.9311
+        }
+      },
+      "kind": "json",
+      "mode": "rewrite",
+      "payload_data_bytes": 16777216,
+      "proxy": {
+        "batch_requests_per_sec": 5.847696685016585,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 171.1547,
+          "p95": 198.0954,
+          "p99": 201.7012
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 171.1434,
+          "p95": 198.0806,
+          "p99": 201.6935
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 171.1558,
+          "p95": 198.097,
+          "p99": 201.70340000000002
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 39.140625,
+          "peak_working_set_bytes": 262688768,
+          "pid": 59064,
+          "working_set_bytes": 10698752
+        },
+        {
+          "cpu_seconds": 53.96875,
+          "peak_working_set_bytes": 110702592,
+          "pid": 59208,
+          "working_set_bytes": 17547264
+        },
+        {
+          "cpu_seconds": 39.609375,
+          "peak_working_set_bytes": 1574981632,
+          "pid": 51552,
+          "working_set_bytes": 79536128
+        }
+      ],
+      "target": "apibondrust"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 130.246438472193,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 365.90299999999996,
+          "p95": 486.5465,
+          "p99": 489.50169999999997
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 365.89300000000003,
+          "p95": 486.5157,
+          "p99": 489.4941
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 365.9041,
+          "p95": 486.55019999999996,
+          "p99": 489.5031
+        }
+      },
+      "kind": "json",
+      "mode": "rewrite",
+      "payload_data_bytes": 16777216,
+      "proxy": {
+        "batch_requests_per_sec": 13.923263759219429,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 3900.8032,
+          "p95": 4563.925700000001,
+          "p99": 4589.5314
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 3900.7971000000002,
+          "p95": 4563.9112,
+          "p99": 4589.5223000000005
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 3900.8039,
+          "p95": 4563.927299999999,
+          "p99": 4589.5331
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 58.8125,
+          "peak_working_set_bytes": 262705152,
+          "pid": 59064,
+          "working_set_bytes": 10706944
+        },
+        {
+          "cpu_seconds": 86.5,
+          "peak_working_set_bytes": 110702592,
+          "pid": 59208,
+          "working_set_bytes": 18112512
+        },
+        {
+          "cpu_seconds": 64.53125,
+          "peak_working_set_bytes": 1619922944,
+          "pid": 51552,
+          "working_set_bytes": 263524352
+        }
+      ],
+      "target": "apibondrust"
+    },
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 26.667486691882434,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 36.8112,
+          "p95": 49.394800000000004,
+          "p99": 52.9671
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 36.7976,
+          "p95": 49.3876,
+          "p99": 52.9587
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 36.8128,
+          "p95": 49.395300000000006,
+          "p99": 52.967800000000004
+        }
+      },
+      "kind": "json",
+      "mode": "raw",
+      "payload_data_bytes": 16777216,
+      "proxy": {
+        "batch_requests_per_sec": 6.5576320308766105,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 153.8573,
+          "p95": 190.1535,
+          "p99": 196.5917
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 153.84629999999999,
+          "p95": 190.14339999999999,
+          "p99": 196.5837
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 153.85860000000002,
+          "p95": 190.1542,
+          "p99": 196.5924
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 63.671875,
+          "peak_working_set_bytes": 262705152,
+          "pid": 59064,
+          "working_set_bytes": 10706944
+        },
+        {
+          "cpu_seconds": 92.609375,
+          "peak_working_set_bytes": 110702592,
+          "pid": 59208,
+          "working_set_bytes": 18128896
+        },
+        {
+          "cpu_seconds": 67.484375,
+          "peak_working_set_bytes": 1619922944,
+          "pid": 51552,
+          "working_set_bytes": 262713344
+        }
+      ],
+      "target": "apibondrust"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 134.0975496815707,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 383.5069,
+          "p95": 473.00179999999995,
+          "p99": 475.4278
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 383.4981,
+          "p95": 472.9956,
+          "p99": 475.418
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 383.5075,
+          "p95": 473.0026,
+          "p99": 475.4296
+        }
+      },
+      "kind": "json",
+      "mode": "raw",
+      "payload_data_bytes": 16777216,
+      "proxy": {
+        "batch_requests_per_sec": 13.922026514543003,
+        "emission_to_receive_ms": null,
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 3710.0823,
+          "p95": 4529.2671,
+          "p99": 4595.733
+        },
+        "inter_chunk_ms": null,
+        "producer_inter_chunk_ms": null,
+        "response_headers_ms": {
+          "p50": 3710.0744,
+          "p95": 4529.2553,
+          "p99": 4595.723
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 3710.0836,
+          "p95": 4529.2687000000005,
+          "p99": 4595.733700000001
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 83.109375,
+          "peak_working_set_bytes": 262705152,
+          "pid": 59064,
+          "working_set_bytes": 10829824
+        },
+        {
+          "cpu_seconds": 128.03125,
+          "peak_working_set_bytes": 127000576,
+          "pid": 59208,
+          "working_set_bytes": 17502208
+        },
+        {
+          "cpu_seconds": 88.1875,
+          "peak_working_set_bytes": 1619922944,
+          "pid": 51552,
+          "working_set_bytes": 144117760
+        }
+      ],
+      "target": "apibondrust"
+    },
+    {
+      "concurrency": 1,
+      "direct": {
+        "batch_requests_per_sec": 1.2840265923448109,
+        "emission_to_receive_ms": {
+          "p50": 0.125,
+          "p95": 0.164,
+          "p99": 0.19
+        },
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.3103,
+          "p95": 0.3751,
+          "p99": 0.3751
+        },
+        "inter_chunk_ms": {
+          "p50": 15.5415,
+          "p95": 16.159,
+          "p99": 16.5685
+        },
+        "producer_inter_chunk_ms": {
+          "p50": 15.538,
+          "p95": 16.159,
+          "p99": 16.567
+        },
+        "response_headers_ms": {
+          "p50": 0.30870000000000003,
+          "p95": 0.37270000000000003,
+          "p99": 0.37270000000000003
+        },
+        "samples": 10,
+        "total_ms": {
+          "p50": 777.7562,
+          "p95": 782.7157,
+          "p99": 782.7157
+        }
+      },
+      "kind": "sse",
+      "producer_chunks": 50,
+      "producer_delay_ms": 2,
+      "proxy": {
+        "batch_requests_per_sec": 1.2844473197225845,
+        "emission_to_receive_ms": {
+          "p50": 0.477,
+          "p95": 0.559,
+          "p99": 0.619
+        },
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 1.3198999999999999,
+          "p95": 1.4688999999999999,
+          "p99": 1.4688999999999999
+        },
+        "inter_chunk_ms": {
+          "p50": 15.527,
+          "p95": 16.1968,
+          "p99": 16.5463
+        },
+        "producer_inter_chunk_ms": {
+          "p50": 15.538,
+          "p95": 16.163,
+          "p99": 16.552
+        },
+        "response_headers_ms": {
+          "p50": 1.3159999999999998,
+          "p95": 1.4553,
+          "p99": 1.4553
+        },
+        "samples": 10,
+        "total_ms": {
+          "p50": 778.3378,
+          "p95": 783.0953000000001,
+          "p99": 783.0953000000001
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 83.3125,
+          "peak_working_set_bytes": 262705152,
+          "pid": 59064,
+          "working_set_bytes": 10829824
+        },
+        {
+          "cpu_seconds": 128.34375,
+          "peak_working_set_bytes": 127000576,
+          "pid": 59208,
+          "working_set_bytes": 17248256
+        },
+        {
+          "cpu_seconds": 88.359375,
+          "peak_working_set_bytes": 1619922944,
+          "pid": 51552,
+          "working_set_bytes": 144138240
+        }
+      ],
+      "target": "apibondrust"
+    },
+    {
+      "concurrency": 64,
+      "direct": {
+        "batch_requests_per_sec": 82.05972999528028,
+        "emission_to_receive_ms": {
+          "p50": 0.202,
+          "p95": 0.412,
+          "p99": 0.587
+        },
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 0.8315,
+          "p95": 1.0946,
+          "p99": 1.1345999999999998
+        },
+        "inter_chunk_ms": {
+          "p50": 15.536200000000001,
+          "p95": 16.4178,
+          "p99": 16.6763
+        },
+        "producer_inter_chunk_ms": {
+          "p50": 15.519,
+          "p95": 16.313,
+          "p99": 16.618
+        },
+        "response_headers_ms": {
+          "p50": 0.8299,
+          "p95": 1.0840999999999998,
+          "p99": 1.1338
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 779.1521,
+          "p95": 779.6417,
+          "p99": 779.6999
+        }
+      },
+      "kind": "sse",
+      "producer_chunks": 50,
+      "producer_delay_ms": 2,
+      "proxy": {
+        "batch_requests_per_sec": 82.32904759184963,
+        "emission_to_receive_ms": {
+          "p50": 0.868,
+          "p95": 1.283,
+          "p99": 1.489
+        },
+        "errors": 0,
+        "first_byte_ms": {
+          "p50": 7.014399999999999,
+          "p95": 8.041,
+          "p99": 8.062899999999999
+        },
+        "inter_chunk_ms": {
+          "p50": 15.519,
+          "p95": 16.4332,
+          "p99": 16.8108
+        },
+        "producer_inter_chunk_ms": {
+          "p50": 15.482,
+          "p95": 16.226,
+          "p99": 16.576
+        },
+        "response_headers_ms": {
+          "p50": 6.999499999999999,
+          "p95": 8.040000000000001,
+          "p99": 8.0555
+        },
+        "samples": 64,
+        "total_ms": {
+          "p50": 776.1333999999999,
+          "p95": 776.7369,
+          "p99": 776.8032000000001
+        }
+      },
+      "proxy_processes": [
+        {
+          "cpu_seconds": 83.34375,
+          "peak_working_set_bytes": 262705152,
+          "pid": 59064,
+          "working_set_bytes": 10932224
+        },
+        {
+          "cpu_seconds": 128.46875,
+          "peak_working_set_bytes": 127000576,
+          "pid": 59208,
+          "working_set_bytes": 18989056
+        },
+        {
+          "cpu_seconds": 88.359375,
+          "peak_working_set_bytes": 1619922944,
+          "pid": 51552,
+          "working_set_bytes": 143282176
+        }
+      ],
+      "target": "apibondrust"
+    }
+  ]
+}

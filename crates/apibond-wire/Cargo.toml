@@ -1,0 +1,15 @@
+[package]
+name = "apibond-wire"
+description = "Event names and payload formats shared by the apibond gateway and worker. Pure: no I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+bytes.workspace = true

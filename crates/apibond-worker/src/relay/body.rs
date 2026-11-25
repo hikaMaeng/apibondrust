@@ -1,0 +1,122 @@
+//! The upstream request body: the call event's own body, or a stored part
+//! series, with the model rewrite applied while streaming. Nothing is
+//! assembled in memory: series bytes are read from the part files as the
+//! upstream connection takes them.
+
+use crate::parts::Series;
+use apibond_native::rewrite::{Piece, body_segments, plan, planned_len};
+use bytes::Bytes;
+use std::io;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
+/// One upstream write, as the original proxy cuts it.
+pub const QUANTUM: usize = 64 * 1024;
+
+pub enum Source {
+    Inline(Bytes),
+    Series(Series),
+}
+
+/// The body to send and its exact length.
+pub fn build(source: Source, span: Option<(usize, usize)>, rewrite_to: Option<&str>) -> (reqwest::Body, u64) {
+    let span = span.map(|(start, end)| start..end);
+    match source {
+        Source::Inline(bytes) => {
+            let chunks = match rewrite_to {
+                Some(model) => body_segments(bytes, span, model),
+                None => vec![bytes],
+            };
+            let len = chunks.iter().map(Bytes::len).sum::<usize>() as u64;
+            if chunks.len() == 1 && chunks[0].len() <= QUANTUM {
+                return (reqwest::Body::from(chunks.into_iter().next().unwrap_or_default()), len);
+            }
+            let stream = async_stream::stream! {
+                let mut count = 0usize;
+                for mut chunk in chunks {
+                    while !chunk.is_empty() {
+                        let n = QUANTUM.min(chunk.len());
+                        yield Ok::<_, io::Error>(chunk.split_to(n));
+                        count += 1;
+                        if count.is_multiple_of(4) {
+                            tokio::task::yield_now().await;
+                        }
+                    }
+                }
+            };
+            (reqwest::Body::wrap_stream(stream), len)
+        }
+        Source::Series(series) => {
+            let len = series.len as usize;
+            let pieces = match rewrite_to {
+                Some(model) => plan(len, span, model),
+                None => vec![Piece::Original(0..len)],
+            };
+            let total = planned_len(&pieces) as u64;
+            (reqwest::Body::wrap_stream(series_stream(series, pieces)), total)
+        }
+    }
+}
+
+/// The bytes of `pieces`, reading original ranges from the part files.
+fn series_stream(series: Series, pieces: Vec<Piece>) -> impl futures_util::Stream<Item = io::Result<Bytes>> + Send + 'static {
+    async_stream::try_stream! {
+        // Where each part file starts in the whole body.
+        let mut starts = Vec::with_capacity(series.parts.len());
+        let mut at = 0u64;
+        for (_, len) in &series.parts {
+            starts.push(at);
+            at += len;
+        }
+        for piece in pieces {
+            match piece {
+                Piece::Insert(bytes) => yield bytes,
+                Piece::Original(range) => {
+                    let (mut position, end) = (range.start as u64, range.end as u64);
+                    while position < end {
+                        let index = starts.partition_point(|start| *start <= position) - 1;
+                        let (path, part_len) = &series.parts[index];
+                        let part_end = (starts[index] + part_len).min(end);
+                        let mut file = tokio::fs::File::open(path).await?;
+                        file.seek(io::SeekFrom::Start(position - starts[index])).await?;
+                        while position < part_end {
+                            let want = QUANTUM.min((part_end - position) as usize);
+                            let mut buffer = vec![0u8; want];
+                            file.read_exact(&mut buffer).await?;
+                            position += want as u64;
+                            yield Bytes::from(buffer);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::StreamExt;
+
+    #[tokio::test]
+    async fn a_series_body_with_a_rewrite_equals_the_in_memory_one() {
+        let dir = std::env::temp_dir().join(format!("apibond-body-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let body = format!("{{\"model\":\"bonded-model\",\"data\":\"{}\"}}", "A".repeat(200_000));
+        let mut parts = Vec::new();
+        for (index, chunk) in body.as_bytes().chunks(70_001).enumerate() {
+            let path = dir.join(format!("{index}.part"));
+            std::fs::write(&path, chunk).unwrap();
+            parts.push((path, chunk.len() as u64));
+        }
+        let span = (9, 23);
+        let expected = body.replace("\"bonded-model\"", "\"actual-model\"");
+        let pieces = plan(body.len(), Some(span.0..span.1), "actual-model");
+        let mut stream = Box::pin(series_stream(Series { parts, len: body.len() as u64 }, pieces));
+        let mut built = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            built.extend_from_slice(&chunk.unwrap());
+        }
+        assert_eq!(String::from_utf8(built).unwrap(), expected);
+    }
+}

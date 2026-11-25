@@ -1,0 +1,25 @@
+[package]
+name = "apibond-testkit"
+description = "Test fixtures for apibond: fake inference servers, an in-process stack (event engine, worker, gateway), and the contract tests ported from the original apibond."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+apibond-config.workspace = true
+apibond-gateway.workspace = true
+apibond-worker.workspace = true
+ruvent.workspace = true
+ruvent-client.workspace = true
+axum.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+async-stream.workspace = true

@@ -1,0 +1,243 @@
+//! The schema and its defaults. Every value is a field with its default.
+
+use apibond_wire::Api;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, net::SocketAddr};
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub schema_version: u32,
+    pub listen: SocketAddr,
+    pub inbound_auth: InboundAuth,
+    #[serde(default)]
+    pub runtime: Runtime,
+    #[serde(default)]
+    pub routing: Routing,
+    #[serde(default)]
+    pub limits: Limits,
+    #[serde(default)]
+    pub transport: Transport,
+    #[serde(default)]
+    pub events: Events,
+    #[serde(deserialize_with = "unique_map")]
+    pub backends: BTreeMap<String, BackendConfig>,
+    #[serde(deserialize_with = "unique_map")]
+    pub models: BTreeMap<String, ModelConfig>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(tag = "mode", rename_all = "lowercase", deny_unknown_fields)]
+pub enum InboundAuth {
+    None,
+    Keys { key_envs: Vec<String> },
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Runtime {
+    pub worker_threads: Option<usize>,
+}
+
+impl Runtime {
+    pub fn threads(&self) -> usize {
+        self.worker_threads.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().min(8)))
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Routing {
+    pub session_ttl_secs: u64,
+    pub state_ttl_secs: u64,
+    pub max_sessions_per_model: usize,
+    pub max_state_entries: usize,
+    pub strict_file_ownership: bool,
+    pub user_id_fallback: bool,
+}
+
+impl Default for Routing {
+    fn default() -> Self {
+        Self { session_ttl_secs: 3600, state_ttl_secs: 86400, max_sessions_per_model: 10000, max_state_entries: 100000, strict_file_ownership: true, user_id_fallback: false }
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Limits {
+    pub max_open_requests: usize,
+    pub max_json_bytes: usize,
+    pub buffered_json_budget_bytes: usize,
+    pub max_upload_bytes: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self { max_open_requests: 1024, max_json_bytes: 64 * 1024 * 1024, buffered_json_budget_bytes: 256 * 1024 * 1024, max_upload_bytes: 512 * 1024 * 1024 }
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Transport {
+    pub connect_timeout_ms: u64,
+    pub header_timeout_ms: Option<u64>,
+    pub body_idle_timeout_ms: Option<u64>,
+    pub json_body_idle_timeout_ms: Option<u64>,
+    pub pool_idle_timeout_secs: u64,
+    pub pool_max_idle_per_host: usize,
+    pub health_interval_ms: u64,
+    pub health_timeout_ms: u64,
+    pub shutdown_timeout_secs: u64,
+}
+
+impl Default for Transport {
+    fn default() -> Self {
+        Self {
+            connect_timeout_ms: 10000,
+            header_timeout_ms: None,
+            body_idle_timeout_ms: None,
+            json_body_idle_timeout_ms: Some(60_000),
+            pool_idle_timeout_secs: 90,
+            pool_max_idle_per_host: 128,
+            health_interval_ms: 10000,
+            health_timeout_ms: 2000,
+            shutdown_timeout_secs: 30,
+        }
+    }
+}
+
+/// The event servers and how apibond fits its traffic into events.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Events {
+    /// Every event server (`host:port`). Both programs connect to all of them.
+    pub servers: Vec<String>,
+    /// The environment variable holding the event-server service token. `None`: empty token.
+    pub token_env: Option<String>,
+    /// How long the gateway waits for a call's answer (also the call event's `expires`).
+    pub call_deadline_ms: u64,
+    /// Request bodies up to this size travel inside the call event; larger ones as a part series.
+    pub inline_body_bytes: usize,
+    /// The size of one part of a series.
+    pub part_bytes: usize,
+    /// Fragments the gateway keeps per request before the oldest unread is lost.
+    pub fragments: usize,
+    /// Responses with a known length up to this size come back in the result event alone.
+    pub inline_response_bytes: usize,
+    /// The largest body slice one fragment carries.
+    pub fragment_bytes: usize,
+    /// Worker: where parts are stored until their call consumes them.
+    pub parts_dir: String,
+    /// Worker: a series untouched this long is removed when a new series starts.
+    pub series_keep_secs: u64,
+    /// Worker: calls run at once. `None`: the sum of the backends' capacities.
+    pub slots: Option<u32>,
+    /// Worker: parts stored at once.
+    pub part_slots: u32,
+    /// Worker: how long a result waits for its gateway (B10).
+    pub result_keep_ms: u64,
+}
+
+impl Default for Events {
+    fn default() -> Self {
+        Self {
+            servers: vec!["127.0.0.1:7400".into()],
+            token_env: None,
+            call_deadline_ms: 3_600_000,
+            inline_body_bytes: 8 * 1024 * 1024,
+            part_bytes: 4 * 1024 * 1024,
+            fragments: 4096,
+            inline_response_bytes: 1024 * 1024,
+            fragment_bytes: 1024 * 1024,
+            parts_dir: "work/parts".into(),
+            series_keep_secs: 600,
+            slots: None,
+            part_slots: 16,
+            result_keep_ms: 60_000,
+        }
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackendConfig {
+    pub base_url: String,
+    pub apis: Vec<Api>,
+    #[serde(default = "capacity")]
+    pub capacity: usize,
+    #[serde(default = "cooldown")]
+    pub cooldown_ms: u64,
+    #[serde(default)]
+    pub auth: BackendAuth,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    pub health_path: Option<String>,
+    pub queue_path: Option<String>,
+}
+
+fn capacity() -> usize {
+    64
+}
+
+fn cooldown() -> u64 {
+    3000
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackendAuth {
+    #[serde(default)]
+    pub scheme: AuthScheme,
+    pub env: Option<String>,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthScheme {
+    #[default]
+    None,
+    Auto,
+    Bearer,
+    #[serde(alias = "x-api-key")]
+    XApiKey,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelConfig {
+    #[serde(default)]
+    pub allow_raw: bool,
+    pub backends: Vec<Binding>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Binding {
+    pub backend: String,
+    pub model: String,
+}
+
+fn unique_map<'de, D, T>(d: D) -> std::result::Result<BTreeMap<String, T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct Unique<T>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Unique<T> {
+        type Value = BTreeMap<String, T>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("map with unique names")
+        }
+        fn visit_map<M: serde::de::MapAccess<'de>>(self, mut m: M) -> std::result::Result<Self::Value, M::Error> {
+            let mut result = BTreeMap::new();
+            while let Some((key, value)) = m.next_entry::<String, T>()? {
+                if result.insert(key, value).is_some() {
+                    return Err(serde::de::Error::custom("duplicate configuration name"));
+                }
+            }
+            Ok(result)
+        }
+    }
+    d.deserialize_map(Unique(std::marker::PhantomData))
+}

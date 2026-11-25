@@ -1,0 +1,31 @@
+[package]
+name = "apibond-worker"
+description = "The apibond worker: takes call events through its window, routes each to a backend when it starts it (session table, load, state ownership), relays the upstream response as fragments and a result."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+apibond-wire.workspace = true
+apibond-config.workspace = true
+apibond-native.workspace = true
+ruvent.workspace = true
+ruvent-client.workspace = true
+axum.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+async-stream.workspace = true
+parking_lot.workspace = true
+sha2.workspace = true
+lru.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+clap.workspace = true

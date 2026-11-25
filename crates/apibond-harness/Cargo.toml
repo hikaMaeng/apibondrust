@@ -1,0 +1,22 @@
+[package]
+name = "apibond-harness"
+description = "Runs apibond as real processes (ruvent-server, apibond-gateway, apibond-worker) for acceptance scenarios, and benchmarks it against the original apibond on the same fake backend."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+apibond-testkit.workspace = true
+axum.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+sha2.workspace = true
+clap.workspace = true
