@@ -1,0 +1,268 @@
+{
+  "binaries": {
+    "apibond-gateway": {
+      "path": "target/release\\apibond-gateway.exe",
+      "sha256": "5629ca0d4a78d63680dd1a480e93c5bee9ea0642620bf6fa4bd9326287eb2bfa"
+    },
+    "apibond-worker": {
+      "path": "target/release\\apibond-worker.exe",
+      "sha256": "ede82f837104404661f0e0d519595a29f41a4678ed73a5cd2498381aa13834e0"
+    },
+    "ruvent-server": {
+      "path": "../ruvent/target/release/ruvent-server.exe",
+      "sha256": "a7065f770f8c11b3b3dcf234bb3c8f1f1387dcd3b974cc18efd7514d288ed1d8"
+    }
+  },
+  "configuration": {
+    "apibond": {
+      "backends": {
+        "server-a": {
+          "apis": [
+            "openai",
+            "anthropic",
+            "responses",
+            "embeddings"
+          ],
+          "auth": {
+            "scheme": "none"
+          },
+          "base_url": "http://127.0.0.1:62480/v1",
+          "capacity": 64,
+          "cooldown_ms": 1000
+        },
+        "server-b": {
+          "apis": [
+            "openai",
+            "anthropic",
+            "responses",
+            "embeddings"
+          ],
+          "auth": {
+            "scheme": "none"
+          },
+          "base_url": "http://127.0.0.1:62481/v1",
+          "capacity": 64,
+          "cooldown_ms": 1000
+        }
+      },
+      "events": {
+        "parts_dir": "G:\\UserData\\hika0\\Temp\\apibond-accept-20261126_220345\\parts",
+        "servers": [
+          "127.0.0.1:62482"
+        ],
+        "token_env": "APIBOND_EVENTS_TOKEN"
+      },
+      "inbound_auth": {
+        "mode": "none"
+      },
+      "limits": {
+        "buffered_json_budget_bytes": 3221225472,
+        "max_json_bytes": 67108864,
+        "max_open_requests": 1024,
+        "max_upload_bytes": 536870912
+      },
+      "listen": "127.0.0.1:62484",
+      "models": {
+        "bonded-model": {
+          "backends": [
+            {
+              "backend": "server-a",
+              "model": "actual-model"
+            },
+            {
+              "backend": "server-b",
+              "model": "actual-model"
+            }
+          ]
+        }
+      },
+      "runtime": {
+        "worker_threads": 4
+      },
+      "schema_version": 1
+    },
+    "event_server": {
+      "credentials": [
+        {
+          "methods": [
+            "register_claimable",
+            "register_dispatch",
+            "claim",
+            "complete",
+            "delete",
+            "subscribe",
+            "unsubscribe"
+          ],
+          "name": "apibond",
+          "token": "apibond-harness-token"
+        }
+      ],
+      "durability": "scheduled",
+      "journal": "G:\\UserData\\hika0\\Temp\\apibond-accept-20261126_220345\\server0\\journal",
+      "listen": "127.0.0.1:62482"
+    }
+  },
+  "passed": 2,
+  "scenarios": [
+    {
+      "criterion": "실제 TCP와 HTTP로 정상 요청 (Chat·Messages·Responses·Embeddings)",
+      "observed": [
+        {
+          "body": "{\"backend\":\"a\",\"ok\":true}",
+          "path": "/v1/chat/completions",
+          "status": 200,
+          "x-apibond-backend": "server-a"
+        },
+        {
+          "body": "{\"backend\":\"b\",\"ok\":true}",
+          "path": "/v1/messages",
+          "status": 200,
+          "x-apibond-backend": "server-b"
+        },
+        {
+          "body": "{\"backend\":\"a\",\"id\":\"resp_a_1\",\"object\":\"response\"}",
+          "path": "/v1/responses",
+          "status": 200,
+          "x-apibond-backend": "server-a"
+        },
+        {
+          "body": "{\"backend\":\"b\",\"ok\":true}",
+          "path": "/v1/embeddings",
+          "status": 200,
+          "x-apibond-backend": "server-b"
+        }
+      ],
+      "pass": true,
+      "scenario": "정상 요청"
+    },
+    {
+      "criterion": "스트리밍 순서",
+      "observed": {
+        "elapsed_ms": 2986,
+        "events_received": 0,
+        "events_sent": 500,
+        "first_and_done_framing": false,
+        "in_order": false,
+        "status": 200
+      },
+      "pass": false,
+      "scenario": "스트리밍 순서"
+    },
+    {
+      "criterion": "세션 고정",
+      "observed": {
+        "backends_used": [],
+        "every_session_kept_its_backend": false,
+        "issued_session_id": "",
+        "issued_session_reused_5x_same_backend": false,
+        "requests_per_session": 3,
+        "sessions": 20
+      },
+      "pass": false,
+      "scenario": "세션 고정"
+    },
+    {
+      "criterion": "백엔드 다운 시 502",
+      "observed": {
+        "envelope": null,
+        "next_request_backend": "",
+        "next_request_status": 0,
+        "pinned_first": 0,
+        "replayed_on_other_backend": false,
+        "status_while_down": 0
+      },
+      "pass": false,
+      "scenario": "백엔드 다운 시 502"
+    },
+    {
+      "criterion": "워커 재시작",
+      "observed": {
+        "backend_execution_arrivals_ms": [],
+        "in_flight_answered_at_ms": 0,
+        "in_flight_backend_executions (at-least-once: the crashed run's event is reassigned after the reconnect grace)": 0,
+        "in_flight_call_status": 0,
+        "requests_after_restart": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "worker_killed_at_ms": 1012
+      },
+      "pass": false,
+      "scenario": "워커 재시작"
+    },
+    {
+      "criterion": "요청 진행 중 이벤트 서버 정상 재시작: 종료 코드 0, 재실행 0. 결과 수는 관찰(결과 보존은 워커의 일, 계획 v4.8)",
+      "observed": {
+        "answered_200 (observation)": 0,
+        "backend_executions": 0,
+        "in_flight_calls": 20,
+        "new_request_after_restart (observation)": {
+          "latency_ms": 2031,
+          "sent_ms_after_server_up": 0,
+          "status": 0
+        },
+        "per_call_executions": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "re_executions": 0,
+        "results_lost (observation)": 20,
+        "server_exit_code": -1073741510,
+        "server_listening_again": true,
+        "server_stopped_at_ms": 1559,
+        "server_up_at_ms": 2593,
+        "stream_backend_executions": 0,
+        "streaming_call_across_restart (observation)": {
+          "error": "error sending request for url (http://127.0.0.1:62484/v1/chat/completions)"
+        }
+      },
+      "pass": false,
+      "scenario": "이벤트 서버 정상 재시작"
+    },
+    {
+      "criterion": "이벤트 서버 2대 (게이트웨이와 워커는 서버 목록 공급자로 여러 이벤트 서버에 붙는다)",
+      "observed": {
+        "answered_200": 100,
+        "answered_200_after": 50,
+        "calls_after_second_server_stopped": 50,
+        "calls_per_server": {
+          "127.0.0.1:62482": 51,
+          "127.0.0.1:62483": 49
+        },
+        "concurrent_calls": 100,
+        "second_server_exit_code_after_ctrl_c": 0,
+        "second_server_listening": true,
+        "stack_ready_on_two_servers": true
+      },
+      "pass": true,
+      "scenario": "이벤트 서버 2대"
+    }
+  ],
+  "total": 7
+}
