@@ -15,6 +15,7 @@ apibond-config.workspace = true
 apibond-native.workspace = true
 ruvent.workspace = true
 ruvent-client.workspace = true
+ruvent-proxy.workspace = true
 axum.workspace = true
 tokio.workspace = true
 serde.workspace = true

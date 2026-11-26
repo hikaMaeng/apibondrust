@@ -3,8 +3,8 @@
 //! It joins `apibond.call` and `apibond.part` on every event server with a
 //! window as wide as its backend capacity, and for every call it starts it
 //! routes (session table, load, state ownership), relays the upstream
-//! response as fragments, and registers the result on the gateway's reply
-//! channel together with its completion.
+//! response as fragments on the request's own answer channel (named in the
+//! call), and registers the result there together with its completion.
 //!
 //! | module | what it is |
 //! | --- | --- |
@@ -79,12 +79,7 @@ impl ApibondWorker {
         let slots = events.slots.unwrap_or_else(|| u32::try_from(routing.capacity()).unwrap_or(u32::MAX));
         let relay = Arc::new(Relay { routing: routing.clone(), client: client.clone(), parts: parts.clone(), cancels: cancels.clone(), events: events.clone(), per_server: Default::default() });
         let (observer, cancel_task) = cancels.watch(connector.clone(), servers, credential.clone());
-        let worker_config = WorkerConfig {
-            credential,
-            result_keep: Duration::from_millis(events.result_keep_ms),
-            shutdown_grace: Duration::from_secs(config.transport.shutdown_timeout_secs),
-            ..WorkerConfig::default()
-        };
+        let worker_config = WorkerConfig { credential, shutdown_grace: Duration::from_secs(config.transport.shutdown_timeout_secs), ..WorkerConfig::default() };
         let worker = Worker::builder(connector, servers)
             .service(service::calls(&relay, slots))
             .service(service::status(&relay))

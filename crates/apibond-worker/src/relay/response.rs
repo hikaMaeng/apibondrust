@@ -12,16 +12,20 @@
 
 use crate::routing::{Routing, Scope, Selection};
 use apibond_native::probe::IdProbe;
+use apibond_wire::names::FRAGMENT;
 use apibond_wire::{Fragment, Headers, Outcome, ResponseHead};
 use bytes::{Bytes, BytesMut};
 use futures_util::{FutureExt, StreamExt};
-use ruvent_client::worker::Context;
+use ruvent::Envelope;
+use ruvent_client::worker::{Context, EmitError};
 use std::time::Duration;
 use tokio::sync::Notify;
 
 /// What the relay needs besides the response.
 pub struct Relayed<'a> {
     pub cx: &'a Context,
+    /// The request's answer channel: every fragment goes there.
+    pub answer: &'a str,
     pub routing: &'a Routing,
     pub selection: &'a Selection,
     pub scope: Scope,
@@ -42,6 +46,11 @@ enum Next {
 }
 
 impl Relayed<'_> {
+    /// One fragment on the answer channel, sent now on this run's work connection.
+    async fn fragment(&self, payload: Vec<u8>) -> Result<(), EmitError> {
+        self.cx.emit_now(Envelope::dispatch(self.answer, FRAGMENT, payload)).await
+    }
+
     pub async fn relay(&self, upstream: reqwest::Response) -> Outcome {
         let status = upstream.status();
         let sse = upstream.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|s| s.starts_with("text/event-stream"));
@@ -68,7 +77,7 @@ impl Relayed<'_> {
                 }
             }
         }
-        if self.cx.fragment(Fragment::head(0, &head, &headers)).await.is_err() {
+        if self.fragment(Fragment::head(0, &head, &headers)).await.is_err() {
             return Outcome::Abort { fragments: 0, message: "the gateway's event connection changed during the response".into() };
         }
         let mut sent = 1u32;
@@ -101,7 +110,7 @@ impl Relayed<'_> {
             self.observe_chunk(&mut probe, &buffer);
             while !buffer.is_empty() {
                 let piece = buffer.split_to(self.fragment_limit.min(buffer.len()));
-                if self.cx.fragment(Fragment::body(sent, &piece)).await.is_err() {
+                if self.fragment(Fragment::body(sent, &piece)).await.is_err() {
                     return Outcome::Abort { fragments: sent, message: "the gateway's event connection changed during the response".into() };
                 }
                 sent += 1;

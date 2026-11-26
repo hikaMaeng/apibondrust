@@ -52,6 +52,9 @@ pub struct CallHead {
     /// How long the gateway waits for the answer; the worker stops waiting
     /// for capacity or for the body's parts after it.
     pub deadline_ms: u64,
+    /// The channel the answer goes to ([`crate::names::answer_channel`]).
+    /// It also names the request in a cancel.
+    pub answer: String,
 }
 
 impl CallHead {
@@ -87,6 +90,7 @@ mod tests {
             model_span: Some((9, 23)),
             body: BodyRef::Series { id: "series-1".into(), count: 3, len: 10_000_000 },
             deadline_ms: 1000,
+            answer: crate::names::answer_channel("0190d2a4-0000-7000-8000-000000000001"),
         };
         let headers = vec![("content-type".to_owned(), b"application/json".to_vec())];
         let payload = Bytes::from(head.encode(&headers, b""));

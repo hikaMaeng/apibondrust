@@ -67,11 +67,11 @@ impl Stack {
         stack
     }
 
-    /// Waits until the gateway's reply channel is joined everywhere and a
-    /// status call goes round trip (the worker has joined too).
+    /// Waits until the gateway observes every event server and a status call
+    /// goes round trip (the worker has joined too).
     pub async fn ready(&self, servers: usize) {
         tokio::time::timeout(Duration::from_secs(20), async {
-            while self.gateway.requester.joined().len() < servers {
+            while self.gateway.observing() < servers {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
             loop {

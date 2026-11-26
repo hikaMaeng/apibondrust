@@ -128,8 +128,9 @@ pub struct Events {
     pub inline_body_bytes: usize,
     /// The size of one part of a series.
     pub part_bytes: usize,
-    /// Gateway: answer fragments a response may fall behind its client before
-    /// the gateway cuts it (a slow client). The event side never waits.
+    /// Gateway: answer events a response may fall behind its client before
+    /// the gateway cuts it (a slow client): the fan-out member's buffer. The
+    /// event side never waits.
     pub fragment_backlog: usize,
     /// Responses with a known length up to this size come back in the result event alone.
     pub inline_response_bytes: usize,
@@ -143,8 +144,6 @@ pub struct Events {
     pub slots: Option<u32>,
     /// Worker: parts stored at once.
     pub part_slots: u32,
-    /// Worker: how long a result waits for its gateway (B10).
-    pub result_keep_ms: u64,
 }
 
 impl Default for Events {
@@ -164,7 +163,6 @@ impl Default for Events {
             series_keep_secs: 600,
             slots: None,
             part_slots: 16,
-            result_keep_ms: 60_000,
         }
     }
 }

@@ -48,9 +48,14 @@ pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, Ap
     let deadline = Duration::from_millis(gw.config.events.call_deadline_ms);
     if path == "/status" && method == Method::GET {
         let permit = gw.requests.clone().try_acquire_owned().map_err(|_| failure(503, "global request limit reached"))?;
-        let stream = gw.requester.stream(Envelope::claimable(STATUS_CHANNEL, STATUS, Bytes::new()).with_expires(deadline)).await.map_err(|e| failure(503, e.to_string()))?;
-        let guard = CancelGuard::new(gw.requester.producer().clone(), stream.correlation());
-        return answer::answer(stream, guard, permit, Extra { issued_session: None }, answer::Limits::of(&gw.config.events)).await;
+        // The status ask's payload is its answer channel and nothing else.
+        let answer = answer::open(&gw.fanout).await?;
+        gw.producer
+            .send(Envelope::claimable(STATUS_CHANNEL, STATUS, answer.channel.clone().into_bytes()).with_expires(deadline))
+            .await
+            .map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;
+        let guard = CancelGuard::new(gw.producer.clone(), answer.channel.clone());
+        return answer::answer(answer, guard, permit, Extra { issued_session: None }, answer::Limits::of(&gw.config.events)).await;
     }
     let ep = endpoint(&method, &path, request.headers())?;
     let request_permit = gw.requests.clone().try_acquire_owned().map_err(|_| failure(503, "global request limit reached"))?;
@@ -68,7 +73,7 @@ pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, Ap
     let path_query = request.uri().path_and_query().map(|s| s.as_str()).unwrap_or(&path).to_string();
     let (parts, body) = request.into_parts();
     let content_length = parts.headers.get("content-length").map(|v| v.to_str().ok().and_then(|s| s.parse::<usize>().ok()).ok_or_else(|| failure(400, "invalid Content-Length"))).transpose()?;
-    let sink = Parts { producer: gw.requester.producer(), inline_max: gw.config.events.inline_body_bytes, part_bytes: gw.config.events.part_bytes, deadline };
+    let sink = Parts { producer: &gw.producer, inline_max: gw.config.events.inline_body_bytes, part_bytes: gw.config.events.part_bytes, deadline };
     let mut meta = Metadata::default();
     let mut body_budget = None;
     let mut inspected_body = None;
@@ -161,6 +166,7 @@ pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, Ap
         Accepted::Inline(bytes) => (BodyRef::Inline, bytes),
         Accepted::Series { id, count, len } => (BodyRef::Series { id, count, len }, Bytes::new()),
     };
+    let answer = answer::open(&gw.fanout).await?;
     let head = CallHead {
         method: method.as_str().to_owned(),
         path_query,
@@ -178,13 +184,14 @@ pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, Ap
         model_span: meta.model_span.map(|r| (r.start, r.end)),
         body: body_ref,
         deadline_ms: gw.config.events.call_deadline_ms,
+        answer: answer.channel.clone(),
     };
     let payload = head.encode(&wire_headers(&clean_headers(&parts.headers, true)), &inline);
     drop(inline);
-    let stream = gw.requester.stream(Envelope::claimable(CALL_CHANNEL, CALL, payload).with_expires(deadline)).await.map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;
+    gw.producer.send(Envelope::claimable(CALL_CHANNEL, CALL, payload).with_expires(deadline)).await.map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;
     // The body is in the event now: its admission bytes are free (the original
     // released them once the upstream request was sent).
     drop(body_budget);
-    let guard = CancelGuard::new(gw.requester.producer().clone(), stream.correlation());
-    answer::answer(stream, guard, request_permit, Extra { issued_session: issued }, answer::Limits::of(&gw.config.events)).await
+    let guard = CancelGuard::new(gw.producer.clone(), answer.channel.clone());
+    answer::answer(answer, guard, request_permit, Extra { issued_session: issued }, answer::Limits::of(&gw.config.events)).await
 }

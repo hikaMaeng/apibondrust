@@ -3,7 +3,7 @@
 //! ```text
 //! Assign(call) ─► routing: owners, pins, load ─► wait for capacity (event) ─► body (inline | parts)
 //!   ─► upstream request (rewrite, credentials) ─► response: Complete | head + fragments + End | Abort
-//!   ─► cx.reply(outcome) ─► Complete (the result is a follow-up of the completion: one step)
+//!   ─► outcome on head.answer (a dispatch follow-up of the completion: one step) ─► Complete
 //! ```
 //!
 //! Every failure is an outcome, never a handler error: an apibond error is
@@ -17,6 +17,7 @@ use crate::cancel::{CancelBook, Registration};
 use crate::parts::PartStore;
 use crate::routing::{Route, RouteError, Routing, Scope};
 use apibond_config::{Events, valid_id};
+use apibond_wire::names::OUTCOME;
 use apibond_wire::{BodyRef, CallHead, Headers, Outcome};
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use bytes::Bytes;
@@ -49,28 +50,30 @@ impl Relay {
     pub async fn handle(self: Arc<Self>, cx: Context) -> Result<(), Retry> {
         let started = Instant::now();
         *self.per_server.lock().entry(cx.server().to_owned()).or_default() += 1;
-        let correlation = cx.correlation().unwrap_or(cx.id());
-        let registration = self.cancels.register(correlation);
+        let (head, headers, body) = match CallHead::decode(cx.payload()) {
+            Ok(decoded) => decoded,
+            Err(error) => {
+                // No answer channel to say it on: the gateway's own limit answers its client.
+                tracing::warn!(%error, "an undecodable call is completed unanswered");
+                return Ok(());
+            }
+        };
+        let registration = self.cancels.register(&head.answer);
         let outcome = if registration.already {
             Outcome::Abort { fragments: 0, message: "cancelled by the client before the call started".into() }
         } else {
-            match CallHead::decode(cx.payload()) {
-                Ok((head, headers, body)) => {
-                    let series = match &head.body {
-                        BodyRef::Series { id, .. } => Some(id.clone()),
-                        BodyRef::Inline => None,
-                    };
-                    let outcome = self.call(&cx, &head, headers, body, &registration, started).await.unwrap_or_else(|e| Outcome::fail(e.status, e.message));
-                    if let Some(id) = series {
-                        self.parts.remove(&id).await;
-                    }
-                    outcome
-                }
-                Err(error) => Outcome::fail(400, error.to_string()),
+            let series = match &head.body {
+                BodyRef::Series { id, .. } => Some(id.clone()),
+                BodyRef::Inline => None,
+            };
+            let outcome = self.call(&cx, &head, headers, body, &registration, started).await.unwrap_or_else(|e| Outcome::fail(e.status, e.message));
+            if let Some(id) = series {
+                self.parts.remove(&id).await;
             }
+            outcome
         };
         drop(registration);
-        cx.reply(outcome.encode());
+        cx.emit_dispatch(head.answer.as_str(), OUTCOME, outcome.encode());
         Ok(())
     }
 
@@ -78,7 +81,10 @@ impl Relay {
     pub async fn status(self: Arc<Self>, cx: Context) -> Result<(), Retry> {
         let mut status = self.routing.status();
         status["events"] = serde_json::json!({ "calls_per_server": *self.per_server.lock() });
-        cx.reply(Outcome::Status(Bytes::from(status.to_string())).encode());
+        // The payload is the answer channel and nothing else.
+        if let Ok(answer) = std::str::from_utf8(cx.payload()) {
+            cx.emit_dispatch(answer, OUTCOME, Outcome::Status(Bytes::from(status.to_string())).encode());
+        }
         Ok(())
     }
 
@@ -172,6 +178,7 @@ impl Relay {
         }
         let relayed = Relayed {
             cx,
+            answer: &head.answer,
             routing,
             selection: &selection,
             scope,

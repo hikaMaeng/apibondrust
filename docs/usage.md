@@ -3,7 +3,7 @@
 ## 구성 요소
 
 1. `ruvent-server` 하나 이상(ruvent 저장소). 예시: [deploy/ruvent-server.example.json](../deploy/ruvent-server.example.json).
-   * 자격 하나(`apibond`)가 `apibond.*`, `reply.*`에 등록·착수·완료·구독 권한을 가진다.
+   * 자격 하나(`apibond`)가 `apibond.*`(요청별 응답 채널 `apibond.answer.*` 포함)에 등록·착수·완료·구독 권한을 가진다.
    * 저널이 있어야 `apibond.call`과 `apibond.part`가 재시작을 넘는다. `apibond.cancel`은 휘발로 둔다.
 2. `apibond-worker --config apibond.json` 하나(라우팅 권한, 계획 D3).
 3. `apibond-gateway --config apibond.json` 하나 이상. 상태가 없으므로 앞단 고정이 필요 없다.
@@ -30,7 +30,6 @@
 | `series_keep_secs` | 600 | 워커 | 이만큼 손대지 않은 시리즈는 새 시리즈가 올 때 지운다 |
 | `slots` | 백엔드 용량 합 | 워커 | 호출 창 |
 | `part_slots` | 16 | 워커 | 조각 창 |
-| `result_keep_ms` | 60000 | 워커 | 결과가 게이트웨이를 기다리는 시간(B10) |
 
 크기 값은 1..15 MiB여야 한다(이벤트 하나의 본문 상한 16 MiB, B13).
 
@@ -40,7 +39,7 @@
 
 * 응답 헤더 `x-apibond-session-id`: 요청에 세션이 없어 게이트웨이가 발급했을 때. 다음 요청에 그대로 보내면 같은 백엔드로 간다.
 * `GET /status`: 워커의 라우팅 상태 + `events.calls_per_server`.
-* `GET /healthz`: `event_servers_joined`(응답 채널 참여가 확인된 이벤트 서버 수).
+* `GET /healthz`: `event_servers_observed`(관찰 연결이 살아 있는 이벤트 서버 수. 요청별 응답 채널은 이 연결로 구독한다).
 
 ## 종료
 

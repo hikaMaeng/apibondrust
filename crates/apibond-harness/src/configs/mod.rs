@@ -17,7 +17,7 @@ pub fn event_server(listen: &str, data: &Path) -> Value {
             "name": "apibond",
             "token": TOKEN,
             "methods": ["register_claimable", "register_dispatch", "claim", "complete", "subscribe", "unsubscribe"],
-            "channels": ["apibond.*", "reply.*"]
+            "channels": ["apibond.*"]
         }],
         "channels": {
             "default": { "isolate_after": 5 },

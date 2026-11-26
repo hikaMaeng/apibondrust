@@ -336,15 +336,19 @@ async fn server_restart(w: &mut World) -> Value {
     let fresh_since_up = started.elapsed().as_millis() as u64 - up_at;
     record(
         "이벤트 서버 정상 재시작",
-        "요청 진행 중 이벤트 서버 정상 재시작 뒤에도 결과 유실 0, 재실행 0",
+        // The result is a dispatch on the request's answer channel now: keeping it
+        // across an event-server restart is the worker's business, not the event
+        // server's (user decision, plan v4.8). What the server still owes: a graceful
+        // restart keeps the claims, so nothing runs twice. Results are observed.
+        "요청 진행 중 이벤트 서버 정상 재시작: 종료 코드 0, 재실행 0. 결과 수는 관찰(결과 보존은 워커의 일, 계획 v4.8)",
         json!({
             "in_flight_calls": N,
             "server_exit_code": exit,
             "server_stopped_at_ms": down_at,
             "server_listening_again": listening,
             "server_up_at_ms": up_at,
-            "answered_200": answered_200,
-            "results_lost": N - answered_200,
+            "answered_200 (observation)": answered_200,
+            "results_lost (observation)": N - answered_200,
             "backend_executions": total_executions,
             "re_executions": total_executions.saturating_sub(N),
             "per_call_executions": executions,
@@ -352,7 +356,7 @@ async fn server_restart(w: &mut World) -> Value {
             "stream_backend_executions": w.tagged("restart-stream"),
             "new_request_after_restart (observation)": { "status": fresh, "latency_ms": fresh_ms, "sent_ms_after_server_up": fresh_since_up - fresh_ms },
         }),
-        exit == Some(0) && listening && answered_200 == N && total_executions == N,
+        exit == Some(0) && listening && total_executions == N,
     )
 }
 

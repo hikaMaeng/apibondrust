@@ -42,8 +42,7 @@
     "parts_dir": "work/parts",
     "series_keep_secs": 600,
     "slots": null,
-    "part_slots": 16,
-    "result_keep_ms": 60000
+    "part_slots": 16
   },
   "backends": {
     "server-a": {

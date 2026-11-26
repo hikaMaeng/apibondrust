@@ -1,10 +1,12 @@
 //! The apibond gateway: the native HTTP surface of apibond.
 //!
-//! Each API call becomes one claimable call event, registered through the
-//! SDK requester with this instance's reply channel and a fresh
-//! correlation; the answer comes back as fragments and a result on that
-//! channel. The gateway keeps no routing state: it can be run as many times
-//! as wanted, behind any load balancer, without affinity.
+//! Each API call becomes one claimable call event. Its answer comes back on
+//! a channel of its own (`apibond.answer.<UUIDv7>`): the gateway subscribes
+//! it as one fan-out member before it registers the call, names it in the
+//! call, and writes what arrives there to the client, changing only the
+//! protocol. The event servers route by that channel; the gateway sorts
+//! nothing out. It keeps no routing state: it can be run as many times as
+//! wanted, behind any load balancer, without affinity.
 //!
 //! | module | what it is |
 //! | --- | --- |
@@ -13,7 +15,7 @@
 //! | [`session`] | the session id: read in the original precedence, issued when absent |
 //! | [`accept`] | body admission, JSON collection, large bodies as part series |
 //! | [`dispatch`] | one request to one call event |
-//! | [`answer`] | fragments and a result to one HTTP response; cancel on drop |
+//! | [`answer`] | the request's answer channel to one HTTP response; cancel on drop |
 //! | [`errors`] | apibond's error envelopes |
 //! | [`models`] | `GET /v1/models` |
 
@@ -33,11 +35,13 @@ use axum::extract::{Request, State};
 use axum::http::Method;
 use axum::response::{IntoResponse, Response};
 use ruvent_client::link::Connector;
-use ruvent_client::requester::{Requester, RequesterConfig};
-use ruvent_client::servers::ServerList;
+use ruvent_client::producer::{Producer, ProducerConfig};
+use ruvent_client::servers::{Server, ServerList};
+use ruvent_proxy::{Fanout, FanoutConfig, Upstream};
 use serde_json::json;
+use std::collections::BTreeSet;
 use std::sync::Arc;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 
 pub struct Gateway {
     pub config: Config,
@@ -46,18 +50,39 @@ pub struct Gateway {
     pub requests: Arc<Semaphore>,
     /// `limits.buffered_json_budget_bytes`: bytes reserved for inspected JSON bodies.
     pub buffer: Arc<Semaphore>,
-    pub requester: Requester,
+    /// Registers calls, status asks, body parts and cancels.
+    pub producer: Producer,
+    /// One member per request in progress, subscribed to its answer channel.
+    pub fanout: Fanout,
+}
+
+/// The caller's server list, followed (the fan-out keeps its own handle).
+struct Followed(watch::Receiver<BTreeSet<Server>>);
+
+impl ServerList for Followed {
+    fn watch(&self) -> watch::Receiver<BTreeSet<Server>> {
+        self.0.clone()
+    }
 }
 
 impl Gateway {
-    /// Starts the requester (and its producer) on every event server. Returns at once.
+    /// Starts the producer and the fan-out on every event server. Returns at once.
     pub fn start(config: Config, env: &dyn Env, connector: Arc<dyn Connector>, servers: &dyn ServerList, credential: impl Into<String>) -> Result<Arc<Gateway>, String> {
         config.validate_with(env)?;
         let keys = Keys::load(&config, env)?;
-        let requester = Requester::start(connector, servers, RequesterConfig { credential: credential.into(), ..RequesterConfig::default() });
+        let credential = credential.into();
+        let producer = Producer::start(connector.clone(), servers, ProducerConfig { credential: credential.clone(), ..ProducerConfig::default() });
+        // A client that falls `fragment_backlog` answer events behind is detached by the fan-out.
+        let fanout_config = FanoutConfig { member_buffer: config.events.fragment_backlog.max(1), ..FanoutConfig::default() };
+        let fanout = Fanout::start(fanout_config, Upstream::new(connector, Followed(servers.watch())).credential(credential));
         let requests = Arc::new(Semaphore::new(config.limits.max_open_requests));
         let buffer = Arc::new(Semaphore::new(config.limits.buffered_json_budget_bytes));
-        Ok(Arc::new(Gateway { config, keys, requests, buffer, requester }))
+        Ok(Arc::new(Gateway { config, keys, requests, buffer, producer, fanout }))
+    }
+
+    /// Event servers whose observation connection is up.
+    pub fn observing(&self) -> usize {
+        self.fanout.health().servers.iter().filter(|server| server.observing).count()
     }
 }
 
@@ -73,7 +98,7 @@ async fn handle(State(gw): State<Arc<Gateway>>, request: Request) -> Response {
         Api::Openai
     };
     if path == "/healthz" && request.method() == Method::GET {
-        return axum::Json(json!({"status":"ok","version":env!("CARGO_PKG_VERSION"),"event_servers_joined":gw.requester.joined().len()})).into_response();
+        return axum::Json(json!({"status":"ok","version":env!("CARGO_PKG_VERSION"),"event_servers_observed":gw.observing()})).into_response();
     }
     match dispatch::dispatch(gw, request).await {
         Ok(r) => r,

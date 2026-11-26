@@ -29,24 +29,26 @@ crates/apibond-harness/src/  procs/ configs/ accept/ bench/
 
 | 채널 | 종류 | 타입 | 보내는 쪽 → 받는 쪽 | payload |
 | --- | --- | --- | --- | --- |
-| `apibond.call` | 착수용(영속) | `call` | 게이트웨이(요청자) → 워커(창 = 용량 합) | `CallHead` + 정리된 요청 헤더 + 본문(또는 시리즈 참조) |
-| `apibond.status` | 착수용 | `status` | 게이트웨이 → 워커(창 2) | 없음 |
+| `apibond.call` | 착수용(영속) | `call` | 게이트웨이(생산자) → 워커(창 = 용량 합) | `CallHead`(응답 채널 `answer` 포함) + 정리된 요청 헤더 + 본문(또는 시리즈 참조) |
+| `apibond.status` | 착수용 | `status` | 게이트웨이 → 워커(창 2) | 응답 채널 이름(UTF-8) |
 | `apibond.part` | 착수용(영속) | `part` | 게이트웨이(생산자) → 워커(창 16) | `PartHead{series, index, count, total}` + 조각 바이트 |
-| `apibond.cancel` | 발송 | `cancel` | 게이트웨이 → 워커의 관찰 연결 | 없음(`correlation`이 대상) |
-| `reply.<게이트웨이 id>` | 발송 | 요청과 같음 | 워커 작업 연결 → 게이트웨이 | `Fragment::Head{seq 0}` / `Fragment::Body{seq}` |
-| `reply.<게이트웨이 id>` | 착수용(휘발, `expires` 60초) | 요청과 같음 | 워커 완료의 후속 → 게이트웨이 | `Outcome::{Complete, End{n}, Abort, Fail, Status}` |
+| `apibond.cancel` | 발송 | `cancel` | 게이트웨이 → 워커의 관찰 연결 | 대상 요청의 응답 채널 이름(UTF-8) |
+| `apibond.answer.<UUIDv7>` | 발송 | `fragment` | 워커 작업 연결(실행 중 방출) → 그 요청의 게이트웨이 구성원 | `Fragment::Head{seq 0}` / `Fragment::Body{seq}` |
+| `apibond.answer.<UUIDv7>` | 발송 | `outcome` | 워커 완료의 발송 후속(한 스텝) → 그 요청의 게이트웨이 구성원 | `Outcome::{Complete, End{n}, Abort, Fail, Status}` |
 
 ```text
 게이트웨이                       이벤트 서버                           워커
  [parts → apibond.part] ───────►  (조각마다 착수용) ─────창────────►  parts/: <series>/<i>.part, 마지막이 complete 배타 생성
- Requester.stream(call) ───────►  apibond.call ──────창(용량 합)───►  relay: 소유·세션·부하 → select_wait → 본문 → 상위
-                       ◄─────── fragment(발송, 작업 연결) ◄──────────  head(0), body(1..)
-                       ◄─────── result(착수용, 완료와 한 스텝) ◄──────  End{n} | Complete | Fail | Abort
+ open(answer) = 구성원 구독
+ producer.send(call) ──────────►  apibond.call ──────창(용량 합)───►  relay: 소유·세션·부하 → select_wait → 본문 → 상위
+                       ◄─────── fragment(발송, answer 채널) ◄────────  head(0), body(1..)
+                       ◄─────── outcome(발송, 완료와 한 스텝) ◄──────  End{n} | Complete | Fail | Abort
  응답 드롭 ────────────► apibond.cancel(발송) ──관찰──────────────►  cancel/: 중계 중단, 용량 반납
 ```
 
 * 작은 비스트리밍 응답(길이를 알고 1 MiB 이하)은 결과 이벤트 하나로 온다. 나머지는 조각으로 온다. 이미 도착한 상위 조각은 합쳐 보내되 채우려고 기다리지 않는다.
-* 게이트웨이는 조각 번호 빈틈, 유실 표시, 개수 불일치를 보면 본문을 오류로 끊는다(잘린 응답을 정상처럼 보이지 않는다).
+* 게이트웨이는 받은 것을 HTTP로 바꿔 쓸 뿐이다. 응답 채널이 요청마다 하나라 분배가 없다. 조각 번호 빈틈이나 개수 불일치를 보면 본문을 오류로 끊는다(잘린 응답을 정상처럼 보이지 않는다).
+* 결과도 발송이다. 그 순간 게이트웨이가 그 채널을 구독하고 있지 않으면(이벤트 서버 재시작 직후 등) 결과는 사라지고, 게이트웨이는 자기 한도(호출 기한 504, 유휴 한도)로 끝낸다. 결과를 지킬지는 워커의 일이다(ruvent 계획 v4.8).
 * 오류는 처리기 오류가 아니라 결과다. 그래서 한 호출은 정확히 한 번 완료되고 다시 실행되지 않는다(패닉만 예외).
 
 ## 상태 선언
@@ -56,18 +58,18 @@ crates/apibond-harness/src/  procs/ configs/ accept/ bench/
 | 세션 표 | (범위, 세션 id) → 백엔드, 마지막 사용, 진행 수 | 워커, 모델 풀마다 | 첫 호출 ~ 마지막 호출 끝 + TTL, 또는 LRU | `max_sessions_per_model` | `select`(지연 TTL), LRU, 탐침 루프의 `sweep` |
 | 상태 소유 | (범위, 제공자, id) → 모델, 백엔드 | 워커 | 관측 ~ `state_ttl_secs` 유휴 | `max_state_entries` | `owner`(지연 TTL), LRU |
 | 예약 용량 | 백엔드 → 진행 수 | 워커 | 선택 ~ 중계 끝 | 백엔드 `capacity` | `BackendGuard` 드롭(반납 통지) |
-| 진행 중 중계 | correlation → 깨우기 | 워커 | 중계 시작 ~ 끝 | 호출 슬롯 | `Registration` 드롭 |
-| 이른 취소 | correlation | 워커 | 취소 관측 ~ 그 호출 시작, 또는 LRU | 4096 | 호출 시작, LRU |
+| 진행 중 중계 | 응답 채널 이름 → 깨우기 | 워커 | 중계 시작 ~ 끝 | 호출 슬롯 | `Registration` 드롭 |
+| 이른 취소 | 응답 채널 이름 | 워커 | 취소 관측 ~ 그 호출 시작, 또는 LRU | 4096 | 호출 시작, LRU |
 | 조각 저장소 | 시리즈 id 디렉터리 | `parts_dir` | 첫 조각 ~ 호출 소비, 또는 `series_keep_secs` 유휴 | 진행 중 시리즈 | 호출(`remove`), 새 시리즈가 올 때의 청소 |
 | 조각 대기자 | 시리즈 id → 깨우기 | 워커 | 호출 대기 ~ 시리즈 제거 | 호출 슬롯 | `remove` |
 | 서버별 호출 수 | 이벤트 서버 주소 | 워커 | 기동 ~ 종료 | 서버 수 | 없음(계수기) |
 | 요청 허가 | — | 게이트웨이 | 요청 ~ 응답 끝 | `max_open_requests` | 세마포어 |
 | JSON 예산 | 바이트 | 게이트웨이 | 수신 ~ 호출 이벤트 등록 | `buffered_json_budget_bytes` | 세마포어 |
-| 응답 대기자 | correlation | 게이트웨이(SDK) | 요청 ~ 결과·취소 | 진행 중 요청 | SDK `Stream` 드롭 |
-| 응답 중계 대기열 | 응답 하나 | 게이트웨이(`answer`의 중계 태스크) | 답의 시작 ~ 본문 끝 | `fragment_backlog` 조각 | 중계 태스크 종료(클라이언트 이탈, 한도 초과, 결과) |
+| 응답 구성원 | 요청 하나 = 응답 채널 하나(`Answer`) | 게이트웨이(팬아웃) | 등록 전 구독 ~ 결과·한도·클라이언트 이탈 | 진행 중 요청(`max_open_requests`) | `Answer` 드롭(구독 해지) |
+| 구성원 버퍼 | 응답 하나 | 게이트웨이(팬아웃 허브) | 답의 시작 ~ 본문 끝 | `fragment_backlog` 이벤트, 넘으면 허브가 떼어 냄 | 구성원 드롭 |
 
 ## 타이머
 
 * 워커: 백엔드 탐침 루프(`health_path`·`queue_path`가 있을 때만, `health_interval_ms`), 상위 헤더 기한·본문 유휴 기한(설정 시), 용량·조각 대기의 호출 기한.
-* 게이트웨이: JSON 입력 유휴 기한, 답이 시작될 때까지의 한도(`call_deadline_ms`), 답의 조각 사이 유휴 한도(`answer_idle_ms`). SDK 요청자는 기한을 두지 않는다. 무엇을 잴지는 게이트웨이가 정한다(`answer` 모듈).
+* 게이트웨이: JSON 입력 유휴 기한, 답이 시작될 때까지의 한도(`call_deadline_ms`), 답의 조각 사이 유휴 한도(`answer_idle_ms`). 이벤트 쪽은 기한을 두지 않는다. 무엇을 잴지는 게이트웨이가 정한다(`answer` 모듈).
 * 폴링은 없다. 용량 대기와 조각 대기는 통지로 깨어난다.

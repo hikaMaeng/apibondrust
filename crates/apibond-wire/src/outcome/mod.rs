@@ -1,10 +1,12 @@
-//! The terminal result of a call: a claimable event on the gateway's reply
-//! channel, registered by the worker with its completion ([`Outcome`]).
+//! The terminal result of a call ([`Outcome`]): a dispatch event of type
+//! [`crate::names::OUTCOME`] on the request's answer channel, registered by
+//! the worker with its completion (one step), after the fragments on the
+//! same connection.
 //!
-//! A result is never a dispatch event: dispatch reaches only who is
-//! subscribed at that instant, a result must survive the gateway being away
-//! for a moment (plan 2.8). Stream fragments ([`crate::fragment`]) are the
-//! dispatch part and arrive on the same connection before the result.
+//! Like the fragments it reaches only a gateway subscribed at that instant.
+//! A gateway that was away gets no result and answers the client by its own
+//! limits (504 before the answer started, a cut body after); keeping
+//! results across that is not the event servers' job.
 
 use crate::frame::{self, Headers, WireError};
 use bytes::Bytes;

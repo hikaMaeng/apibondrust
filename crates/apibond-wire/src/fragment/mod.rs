@@ -1,7 +1,7 @@
-//! A streamed piece of an answer: a dispatch event on the gateway's reply
-//! channel, sent by the worker on its work connection while it relays
-//! (`Context::fragment`). Fragments and the terminal result share that
-//! connection, so they arrive in the order sent.
+//! A streamed piece of an answer: a dispatch event of type
+//! [`crate::names::FRAGMENT`] on the request's answer channel, sent by the
+//! worker on its work connection while it relays (`Context::emit_now`). The
+//! result follows on the same connection, so they arrive in the order sent.
 //!
 //! ```text
 //! [tag u8][seq u32 LE][rest]
@@ -10,7 +10,8 @@
 //! ```
 //!
 //! `seq` counts fragments from 0 (the head). A gap means a fragment was lost
-//! (the gateway's work connection changed meanwhile, plan 2.8).
+//! (an event connection broke meanwhile: dispatch reaches only who is
+//! subscribed at that instant).
 
 use crate::frame::{self, Headers, WireError};
 use crate::outcome::ResponseHead;

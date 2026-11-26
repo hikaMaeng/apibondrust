@@ -87,6 +87,7 @@ dependencies = [
  "futures-util",
  "ruvent",
  "ruvent-client",
+ "ruvent-proxy",
  "serde",
  "serde_json",
  "sha2",
@@ -1485,6 +1486,15 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "ruvent",
+ "tokio",
+]
+
+[[package]]
+name = "ruvent-proxy"
+version = "0.1.0"
+dependencies = [
+ "ruvent",
+ "ruvent-client",
  "tokio",
 ]
 
