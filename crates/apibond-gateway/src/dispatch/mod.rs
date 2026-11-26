@@ -16,7 +16,7 @@ use crate::session::{self, header};
 use apibond_config::Api;
 use apibond_native::headers::clean_headers;
 use apibond_native::inspect::{self, Metadata};
-use apibond_wire::names::{CALL, CALL_CHANNEL, STATUS, STATUS_CHANNEL};
+use apibond_wire::names::{CALL, STATUS};
 use apibond_wire::{BodyRef, CallHead, Headers};
 use axum::extract::Request;
 use axum::http::{HeaderMap, Method};
@@ -48,13 +48,10 @@ pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, Ap
     let deadline = Duration::from_millis(gw.config.events.call_deadline_ms);
     if path == "/status" && method == Method::GET {
         let permit = gw.requests.clone().try_acquire_owned().map_err(|_| failure(503, "global request limit reached"))?;
-        // The status ask's payload is its answer channel and nothing else.
+        // The status ask is its own channel; its payload is empty.
         let answer = answer::open(&gw.fanout).await?;
-        gw.producer
-            .send(Envelope::claimable(STATUS_CHANNEL, STATUS, answer.channel.clone().into_bytes()).with_expires(deadline))
-            .await
-            .map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;
-        let guard = CancelGuard::new(gw.producer.clone(), answer.channel.clone());
+        let sent = gw.producer.send(Envelope::claimable(answer.channel, STATUS, Bytes::new()).with_expires(deadline)).await.map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;
+        let guard = CancelGuard::new(gw.producer.clone(), answer.channel, Some(sent));
         return answer::answer(answer, guard, permit, Extra { issued_session: None }, answer::Limits::of(&gw.config.events)).await;
     }
     let ep = endpoint(&method, &path, request.headers())?;
@@ -184,14 +181,13 @@ pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, Ap
         model_span: meta.model_span.map(|r| (r.start, r.end)),
         body: body_ref,
         deadline_ms: gw.config.events.call_deadline_ms,
-        answer: answer.channel.clone(),
     };
     let payload = head.encode(&wire_headers(&clean_headers(&parts.headers, true)), &inline);
     drop(inline);
-    gw.producer.send(Envelope::claimable(CALL_CHANNEL, CALL, payload).with_expires(deadline)).await.map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;
+    let sent = gw.producer.send(Envelope::claimable(answer.channel, CALL, payload).with_expires(deadline)).await.map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;
     // The body is in the event now: its admission bytes are free (the original
     // released them once the upstream request was sent).
     drop(body_budget);
-    let guard = CancelGuard::new(gw.producer.clone(), answer.channel.clone());
+    let guard = CancelGuard::new(gw.producer.clone(), answer.channel, Some(sent));
     answer::answer(answer, guard, request_permit, Extra { issued_session: issued }, answer::Limits::of(&gw.config.events)).await
 }

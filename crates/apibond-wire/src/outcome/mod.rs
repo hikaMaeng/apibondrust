@@ -1,5 +1,5 @@
 //! The terminal result of a call ([`Outcome`]): a dispatch event of type
-//! [`crate::names::OUTCOME`] on the request's answer channel, registered by
+//! [`crate::names::OUTCOME`] on the request's channel, registered by
 //! the worker with its completion (one step), after the fragments on the
 //! same connection.
 //!

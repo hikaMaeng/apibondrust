@@ -3,8 +3,8 @@
 ## 구성 요소
 
 1. `ruvent-server` 하나 이상(ruvent 저장소). 예시: [deploy/ruvent-server.example.json](../deploy/ruvent-server.example.json).
-   * 자격 하나(`apibond`)가 `apibond.*`(요청별 응답 채널 `apibond.answer.*` 포함)에 등록·착수·완료·구독 권한을 가진다.
-   * 저널이 있어야 `apibond.call`과 `apibond.part`가 재시작을 넘는다. `apibond.cancel`은 휘발로 둔다.
+   * 자격 하나(`apibond`)가 apibond의 타입(`1-3` 착수용, `100-102` 발송)에 등록·착수·완료·삭제·구독 권한을 가진다. 채널은 설정에 없다: 요청마다 게이트웨이가 정하는 UUIDv7이다.
+   * 저널이 있어야 `CALL`과 `PART`가 재시작을 넘는다. 발송(`CANCEL`, `FRAGMENT`, `OUTCOME`)은 저널에 쓰이지 않는다.
 2. `apibond-worker --config apibond.json` 하나(라우팅 권한, 계획 D3).
 3. `apibond-gateway --config apibond.json` 하나 이상. 상태가 없으므로 앞단 고정이 필요 없다.
 

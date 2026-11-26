@@ -1,97 +1,102 @@
 //! Cancellation: the gateway's client went away, so the relay of that call
 //! stops and its backend capacity is given back.
 //!
-//! The gateway registers a dispatch event on [`apibond_wire::names::CANCEL_CHANNEL`]
-//! whose payload is the request's answer channel — the one name gateway and
-//! worker both know the request by. The worker observes that channel on
-//! every event server (one subscription per server) and wakes the relay.
-//! A cancel that arrives before its call started is remembered (bounded) so
-//! the call, when started, ends at once instead of running for nobody.
+//! Every request is a channel of its own: the call waits on it and its
+//! answer goes there. The gateway cancels by dispatching an event of type
+//! [`CANCEL`] on that channel — and deletes the call if it is still waiting,
+//! so a call cancelled before it started never runs. The worker subscribes
+//! the channel of each call it runs, for as long as the run lasts (one
+//! observation subscription per event server, taken before the backend is
+//! asked), and wakes the relay.
+//!
+//! The subscription also hands back the worker's own fragments and outcome
+//! on that channel; they are dropped here. A cancel sent between the call's
+//! assignment and the moment its subscription took effect is not seen: that
+//! relay runs to its end for nobody (the gateway already left).
 //!
 //! | state | key | scope | lifetime | bound | cleared by |
 //! | --- | --- | --- | --- | --- | --- |
-//! | running relays | answer channel → wake-up | worker | relay start ~ relay end ([`Registration`] drop) | call slots | the registration |
-//! | early cancels | answer channel | worker | cancel seen ~ its call starts, or LRU eviction | [`EARLY`] | the call's start, LRU |
+//! | running relays | request channel → wake-up | worker | relay start ~ relay end ([`Registration`] drop) | call slots | the registration |
 
-use apibond_wire::names::CANCEL_CHANNEL;
-use lru::LruCache;
+use apibond_wire::names::CANCEL;
 use parking_lot::Mutex;
-use ruvent::Target;
+use ruvent::Channel;
 use ruvent_client::link::Connector;
 use ruvent_client::observer::{Observed, Observer, ObserverConfig};
 use ruvent_client::servers::ServerList;
 use std::collections::HashMap;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
-/// How many cancels of calls not yet started are remembered.
-pub const EARLY: usize = 4096;
-
 pub struct CancelBook {
-    running: Mutex<HashMap<String, Arc<Notify>>>,
-    early: Mutex<LruCache<String, ()>>,
+    running: Mutex<HashMap<Channel, Arc<Notify>>>,
+    /// Subscribes each running call's channel. `None`: nothing observed (tests).
+    observer: Option<Observer>,
 }
 
-impl Default for CancelBook {
-    fn default() -> Self {
-        CancelBook { running: Mutex::default(), early: Mutex::new(LruCache::new(NonZeroUsize::new(EARLY).expect("non-zero"))) }
-    }
-}
-
-/// A running relay's place in the book.
+/// A running relay's place in the book. Dropping it lets the channel go.
 pub struct Registration {
     book: Arc<CancelBook>,
-    answer: String,
+    channel: Channel,
     pub wake: Arc<Notify>,
-    /// The cancel came before the call started.
-    pub already: bool,
 }
 
 impl Drop for Registration {
     fn drop(&mut self) {
-        self.book.running.lock().remove(&self.answer);
+        self.book.running.lock().remove(&self.channel);
+        if let (Some(observer), Ok(handle)) = (self.book.observer.clone(), tokio::runtime::Handle::try_current()) {
+            let channel = self.channel;
+            handle.spawn(async move {
+                let _ = observer.unsubscribe(channel).await;
+            });
+        }
     }
 }
 
 impl CancelBook {
-    pub fn register(self: &Arc<Self>, answer: &str) -> Registration {
-        let wake = Arc::new(Notify::new());
-        self.running.lock().insert(answer.to_owned(), wake.clone());
-        let already = self.early.lock().pop(answer).is_some();
-        Registration { book: self.clone(), answer: answer.to_owned(), wake, already }
+    /// A book that observes nothing: cancels come only through [`CancelBook::cancel`].
+    pub fn detached() -> Arc<Self> {
+        Arc::new(CancelBook { running: Mutex::default(), observer: None })
     }
 
-    pub fn cancel(&self, answer: &str) {
-        let running = self.running.lock().get(answer).cloned();
-        match running {
-            // `notify_one` keeps a permit: a relay not yet waiting still sees it.
-            Some(wake) => wake.notify_one(),
-            None => {
-                self.early.lock().put(answer.to_owned(), ());
-            }
-        }
-    }
-
-    /// Observes the cancel channel on every server and feeds the book.
-    pub fn watch(self: &Arc<Self>, connector: Arc<dyn Connector>, servers: &dyn ServerList, credential: String) -> (Observer, JoinHandle<()>) {
+    /// A book whose running calls' channels are observed on every server.
+    pub fn watch(connector: Arc<dyn Connector>, servers: &dyn ServerList, credential: String) -> (Arc<Self>, JoinHandle<()>) {
         let (observer, mut stream) = Observer::start(connector, servers, ObserverConfig { credential, ..ObserverConfig::default() });
-        let book = self.clone();
-        let subscriber = observer.clone();
+        let book = Arc::new(CancelBook { running: Mutex::default(), observer: Some(observer) });
+        let feeding = book.clone();
         let task = tokio::spawn(async move {
-            if let Err(refusal) = subscriber.subscribe(Target::Channel(CANCEL_CHANNEL.into())).await {
-                tracing::warn!(?refusal, "cannot subscribe to the cancel channel; client disconnects will not stop relays");
-            }
             while let Some(observed) = stream.recv().await {
                 if let Observed::Delivery { event, .. } = observed
-                    && let Ok(answer) = std::str::from_utf8(&event.payload)
+                    && event.event_type == CANCEL
                 {
-                    book.cancel(answer);
+                    feeding.cancel(event.channel);
                 }
             }
         });
-        (observer, task)
+        (book, task)
+    }
+
+    /// Registers a call that starts now and subscribes its channel. Returns
+    /// once the subscription took effect on the connected servers (or failed:
+    /// the relay then runs without cancellation, as it would with no server).
+    pub async fn register(self: &Arc<Self>, channel: Channel) -> Registration {
+        let wake = Arc::new(Notify::new());
+        self.running.lock().insert(channel, wake.clone());
+        let registration = Registration { book: self.clone(), channel, wake };
+        if let Some(observer) = &self.observer
+            && let Err(refusal) = observer.subscribe(channel).await
+        {
+            tracing::warn!(?refusal, %channel, "cannot subscribe the call's channel; a client disconnect will not stop this relay");
+        }
+        registration
+    }
+
+    pub fn cancel(&self, channel: Channel) {
+        if let Some(wake) = self.running.lock().get(&channel).cloned() {
+            // `notify_one` keeps a permit: a relay not yet waiting still sees it.
+            wake.notify_one();
+        }
     }
 }
 
@@ -100,17 +105,15 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn a_cancel_wakes_its_relay_and_an_early_one_is_remembered() {
-        let book = Arc::new(CancelBook::default());
-        let id = "apibond.answer.a";
-        let registration = book.register(id);
-        assert!(!registration.already);
-        book.cancel(id);
+    async fn a_cancel_wakes_its_relay_and_one_for_no_running_call_is_dropped() {
+        let book = CancelBook::detached();
+        let channel = Channel::new();
+        let registration = book.register(channel).await;
+        book.cancel(channel);
         tokio::time::timeout(std::time::Duration::from_secs(1), registration.wake.notified()).await.unwrap();
         drop(registration);
-        let early = "apibond.answer.b";
-        book.cancel(early);
-        assert!(book.register(early).already);
-        assert!(!book.register(early).already, "remembered once");
+        assert!(book.running.lock().is_empty(), "the registration is gone with its relay");
+        book.cancel(Channel::new());
+        assert!(book.running.lock().is_empty(), "a cancel for no running call leaves nothing behind");
     }
 }

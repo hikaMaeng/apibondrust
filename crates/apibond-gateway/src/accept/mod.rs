@@ -13,7 +13,7 @@
 
 use crate::errors::{ApiError, failure};
 use apibond_wire::PartHead;
-use apibond_wire::names::{PART, PART_CHANNEL};
+use apibond_wire::names::PART;
 use axum::body::Body;
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
@@ -91,12 +91,15 @@ pub struct Parts<'a> {
 }
 
 impl Parts<'_> {
+    /// A series is a stream of its own: its parts go on its channel, and its
+    /// id (the part store's name for it) is that channel's text.
     fn new_series() -> String {
-        ruvent::EventId::new_v7().to_string()
+        ruvent::Channel::new().to_string()
     }
 
     async fn send(&self, head: &PartHead, bytes: &[u8]) -> Result<(), ApiError> {
-        let event = Envelope::claimable(PART_CHANNEL, PART, head.encode(bytes)).with_expires(self.deadline);
+        let channel = head.series.parse::<ruvent::Channel>().map_err(|_| failure(500, "a series id is its channel"))?;
+        let event = Envelope::claimable(channel, PART, head.encode(bytes)).with_expires(self.deadline);
         self.producer.send(event).await.map(|_| ()).map_err(|e| failure(503, format!("event servers refused the request body: {e}")))
     }
 

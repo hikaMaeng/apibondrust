@@ -7,8 +7,8 @@
 //! | [`api`] | the native API families |
 //! | [`frame`] | the one payload layout: JSON head, header block, raw body |
 //! | [`call`] | a client request turned into a claimable event |
-//! | [`fragment`] | a streamed piece of the answer (dispatch, on the request's answer channel) |
-//! | [`outcome`] | the terminal result (dispatch, on the request's answer channel, with the completion) |
+//! | [`fragment`] | a streamed piece of the answer (dispatch, on the request's channel) |
+//! | [`outcome`] | the terminal result (dispatch, on the request's channel, with the completion) |
 //! | [`part`] | one piece of a large request body (claimable chunk series) |
 
 pub mod api;

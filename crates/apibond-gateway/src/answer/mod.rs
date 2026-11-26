@@ -1,10 +1,10 @@
-//! A request's answer channel to the HTTP response.
+//! A request's channel to the HTTP response.
 //!
-//! Every request has a channel of its own (`apibond.answer.<UUIDv7>`,
-//! [`open`]): the gateway subscribes it as one fan-out member before it
-//! registers the request, so everything that arrives there is this request's
-//! answer, in the order the worker sent it. There is nothing to sort out;
-//! the gateway changes the protocol and writes.
+//! Every request is a channel of its own, a UUIDv7 ([`open`]): the gateway
+//! subscribes it as one fan-out member, then registers the request on it;
+//! the worker answers on the same channel. Everything that arrives there is
+//! this request's answer, in the order the worker sent it. There is nothing
+//! to sort out; the gateway changes the protocol and writes.
 //!
 //! ```text
 //! first event = outcome Complete       → whole response
@@ -29,14 +29,14 @@
 
 use crate::errors::{ApiError, failure};
 use apibond_config::Events;
-use apibond_wire::names::{CANCEL, CANCEL_CHANNEL, FRAGMENT, OUTCOME, answer_channel};
+use apibond_wire::names::{CANCEL, FRAGMENT, OUTCOME};
 use apibond_wire::{Fragment, Headers, Outcome, ResponseHead};
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::Response;
 use bytes::Bytes;
-use ruvent::{Envelope, EventId, Target};
-use ruvent_client::producer::Producer;
+use ruvent::{Channel, Envelope};
+use ruvent_client::producer::{Producer, Sent};
 use ruvent_proxy::{Fanout, Member};
 use std::io;
 use std::sync::Arc;
@@ -56,23 +56,23 @@ impl Limits {
     }
 }
 
-/// One request's answer channel, subscribed. Dropping it lets the subscription go.
+/// One request's channel, subscribed. Dropping it lets the subscription go.
 pub struct Answer {
-    pub channel: String,
+    pub channel: Channel,
     _member: Member,
     events: mpsc::Receiver<Arc<Envelope>>,
 }
 
-/// A fresh answer channel, subscribed before the request that names it is registered.
+/// A fresh request channel, subscribed before the request is registered on it.
 pub async fn open(fanout: &Fanout) -> Result<Answer, ApiError> {
-    let channel = answer_channel(&EventId::new_v7().to_string());
+    let channel = Channel::new();
     let unavailable = |e: ruvent_proxy::SubscribeError| failure(503, format!("event servers unavailable: {e}"));
     let (member, events) = fanout.attach().await.map_err(unavailable)?;
-    member.subscribe(Target::Channel(channel.as_str().into())).await.map_err(unavailable)?;
+    member.subscribe(channel).await.map_err(unavailable)?;
     Ok(Answer { channel, _member: member, events })
 }
 
-/// What reading the answer channel gave.
+/// What reading the request's channel gave.
 enum Next {
     Fragment(Fragment),
     Outcome(Outcome),
@@ -94,7 +94,7 @@ impl Answer {
             None => self.events.recv().await,
         };
         let Some(event) = event else { return Next::Ended };
-        match event.event_type.as_str() {
+        match event.event_type {
             FRAGMENT => Fragment::decode(&event.payload).map_or(Next::Garbled, Next::Fragment),
             OUTCOME => Outcome::decode(&event.payload).map_or(Next::Garbled, Next::Outcome),
             _ => Next::Garbled,
@@ -102,16 +102,20 @@ impl Answer {
     }
 }
 
-/// Sends a cancel for its request if dropped before the answer ended.
+/// Cancels its request if dropped before the answer ended: a cancel on the
+/// request's channel for a worker that runs it, and the request's deletion
+/// for a request still waiting (so it never runs).
 pub struct CancelGuard {
     producer: Producer,
-    answer: String,
+    channel: Channel,
+    /// Where the request went and its id, for the deletion.
+    request: Option<Sent>,
     done: bool,
 }
 
 impl CancelGuard {
-    pub fn new(producer: Producer, answer: String) -> Self {
-        CancelGuard { producer, answer, done: false }
+    pub fn new(producer: Producer, channel: Channel, request: Option<Sent>) -> Self {
+        CancelGuard { producer, channel, request, done: false }
     }
 
     pub fn finish(&mut self) {
@@ -125,10 +129,15 @@ impl Drop for CancelGuard {
             return;
         }
         let producer = self.producer.clone();
-        let cancel = Envelope::dispatch(CANCEL_CHANNEL, CANCEL, std::mem::take(&mut self.answer).into_bytes());
+        let channel = self.channel;
+        let request = self.request.take();
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
-                let _ = producer.send(cancel).await;
+                let _ = producer.send(Envelope::dispatch(channel, CANCEL, Bytes::new())).await;
+                if let Some(request) = request {
+                    // The outcome goes to the request's channel, which nobody needs any more.
+                    let _ = producer.delete(&request.server, request.id, channel, None).await;
+                }
             });
         }
     }

@@ -1,37 +1,29 @@
-//! Channels and event types. One channel per kind of work, so the event
-//! servers can give each its own durability (calls survive a restart,
-//! cancels are one-shot dispatch).
+//! Event types. A channel has no name: every request is a stream of its own,
+//! a UUIDv7 the gateway draws (`ruvent::Channel::new()`). The request waits
+//! on it, the worker answers on it, the gateway cancels on it. The event
+//! servers route claimable work to the worker by type and dispatch by
+//! channel; their settings and grants are by type too (ruvent plan 9.14).
+//!
+//! | range | kind | types |
+//! | --- | --- | --- |
+//! | 1–99 | claimable: work for the worker | [`CALL`], [`STATUS`], [`PART`] |
+//! | 100–199 | dispatch: what goes back on a request's channel | [`CANCEL`], [`FRAGMENT`], [`OUTCOME`] |
 
-/// Claimable: one client request. The worker routes it when it starts it.
-pub const CALL_CHANNEL: &str = "apibond.call";
-/// A native API request.
-pub const CALL: &str = "call";
-/// Claimable: the router's state (`GET /status`). Its own channel and
-/// window, so it never waits behind calls that hold every call slot. The
-/// payload is the request's answer channel (UTF-8), nothing else.
-pub const STATUS_CHANNEL: &str = "apibond.status";
-pub const STATUS: &str = "status";
+/// Claimable: one client request, on the request's channel. The worker
+/// routes it when it starts it and answers on the same channel.
+pub const CALL: u16 = 1;
+/// Claimable: the router's state (`GET /status`), on the ask's own channel.
+/// Its own type and the worker's own service, so it never waits behind calls
+/// that hold every call slot. The payload is empty.
+pub const STATUS: u16 = 2;
+/// Claimable: one piece of a large request body (a chunk series), on the
+/// series' own channel.
+pub const PART: u16 = 3;
 
-/// Claimable: one piece of a large request body (a chunk series).
-pub const PART_CHANNEL: &str = "apibond.part";
-pub const PART: &str = "part";
-
-/// Dispatch: the client of a request went away. The payload is that
-/// request's answer channel (UTF-8): the one name both sides know it by.
-pub const CANCEL_CHANNEL: &str = "apibond.cancel";
-pub const CANCEL: &str = "cancel";
-
-/// Dispatch: one request's answer, on a channel of its own
-/// ([`answer_channel`]). The gateway subscribes it before it registers the
-/// request and lets it go once the answer ended or it gave up; the event
-/// servers route by this channel alone. Its events are the fragments
-/// ([`FRAGMENT`], [`crate::fragment`]) and then the result ([`OUTCOME`],
-/// [`crate::outcome`]).
-pub const ANSWER_PREFIX: &str = "apibond.answer.";
-pub const FRAGMENT: &str = "fragment";
-pub const OUTCOME: &str = "outcome";
-
-/// The answer channel of the request named `request` (a UUIDv7 the gateway draws).
-pub fn answer_channel(request: &str) -> String {
-    format!("{ANSWER_PREFIX}{request}")
-}
+/// Dispatch: the client of a request went away. Sent on the request's
+/// channel; the payload is empty.
+pub const CANCEL: u16 = 100;
+/// Dispatch: one fragment of a request's answer ([`crate::fragment`]).
+pub const FRAGMENT: u16 = 101;
+/// Dispatch: a request's result ([`crate::outcome`]): the last event of its answer.
+pub const OUTCOME: u16 = 102;

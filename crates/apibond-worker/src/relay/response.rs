@@ -16,7 +16,7 @@ use apibond_wire::names::FRAGMENT;
 use apibond_wire::{Fragment, Headers, Outcome, ResponseHead};
 use bytes::{Bytes, BytesMut};
 use futures_util::{FutureExt, StreamExt};
-use ruvent::Envelope;
+use ruvent::{Channel, Envelope};
 use ruvent_client::worker::{Context, EmitError};
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -24,8 +24,8 @@ use tokio::sync::Notify;
 /// What the relay needs besides the response.
 pub struct Relayed<'a> {
     pub cx: &'a Context,
-    /// The request's answer channel: every fragment goes there.
-    pub answer: &'a str,
+    /// The request's channel: every fragment goes there.
+    pub channel: Channel,
     pub routing: &'a Routing,
     pub selection: &'a Selection,
     pub scope: Scope,
@@ -46,9 +46,9 @@ enum Next {
 }
 
 impl Relayed<'_> {
-    /// One fragment on the answer channel, sent now on this run's work connection.
+    /// One fragment on the request's channel, sent now on this run's work connection.
     async fn fragment(&self, payload: Vec<u8>) -> Result<(), EmitError> {
-        self.cx.emit_now(Envelope::dispatch(self.answer, FRAGMENT, payload)).await
+        self.cx.emit_now(Envelope::dispatch(self.channel, FRAGMENT, payload)).await
     }
 
     pub async fn relay(&self, upstream: reqwest::Response) -> Outcome {

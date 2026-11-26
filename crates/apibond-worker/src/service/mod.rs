@@ -1,10 +1,12 @@
-//! The worker's two services on the event servers.
+//! The worker's three services on the event servers. Each joins one type on
+//! no channel (`Service::typed`): requests come on channels of their own,
+//! and the server routes them to the worker by type.
 //!
-//! | channel | types | slots (the window) | what a run does |
-//! | --- | --- | --- | --- |
-//! | `apibond.call` | `call` | `events.slots`, default the sum of backend capacities | routes and relays one call ([`crate::relay`]) |
-//! | `apibond.status` | `status` | 2 | answers `GET /status` (never behind calls) |
-//! | `apibond.part` | `part` | `events.part_slots` | stores one body part ([`crate::parts`]) |
+//! | type | slots (the window) | what a run does |
+//! | --- | --- | --- |
+//! | `CALL` | `events.slots`, default the sum of backend capacities | routes and relays one call ([`crate::relay`]) |
+//! | `STATUS` | 2 | answers `GET /status` (never behind calls) |
+//! | `PART` | `events.part_slots` | stores one body part ([`crate::parts`]) |
 //!
 //! The window is the worker's acceptance in advance (plan 2.4): the event
 //! server assigns a call only while a slot is free, so a worker never takes
@@ -13,7 +15,7 @@
 use crate::parts::PartStore;
 use crate::relay::Relay;
 use apibond_wire::PartHead;
-use apibond_wire::names::{CALL, CALL_CHANNEL, PART, PART_CHANNEL, STATUS, STATUS_CHANNEL};
+use apibond_wire::names::{CALL, PART, STATUS};
 use ruvent_client::worker::{Context, Retry, Service};
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,17 +26,17 @@ const LEASE: Duration = Duration::from_secs(30);
 pub fn calls(relay: &Arc<Relay>, slots: u32) -> Service {
     let run_limit = Duration::from_millis(relay.events.run_limit_ms);
     let call = relay.clone();
-    Service::new(CALL_CHANNEL).slots(slots).lease(LEASE).run_limit(run_limit).on(CALL, move |cx| call.clone().handle(cx))
+    Service::typed().slots(slots).lease(LEASE).run_limit(run_limit).on(CALL, move |cx| call.clone().handle(cx))
 }
 
 pub fn status(relay: &Arc<Relay>) -> Service {
     let status = relay.clone();
-    Service::new(STATUS_CHANNEL).slots(2).lease(LEASE).on(STATUS, move |cx| status.clone().status(cx))
+    Service::typed().slots(2).lease(LEASE).on(STATUS, move |cx| status.clone().status(cx))
 }
 
 pub fn parts(store: &Arc<PartStore>, slots: u32) -> Service {
     let store = store.clone();
-    Service::new(PART_CHANNEL).slots(slots).lease(LEASE).on(PART, move |cx| store_part(store.clone(), cx))
+    Service::typed().slots(slots).lease(LEASE).on(PART, move |cx| store_part(store.clone(), cx))
 }
 
 async fn store_part(store: Arc<PartStore>, cx: Context) -> Result<(), Retry> {

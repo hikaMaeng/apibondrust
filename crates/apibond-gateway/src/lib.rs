@@ -1,11 +1,11 @@
 //! The apibond gateway: the native HTTP surface of apibond.
 //!
-//! Each API call becomes one claimable call event. Its answer comes back on
-//! a channel of its own (`apibond.answer.<UUIDv7>`): the gateway subscribes
-//! it as one fan-out member before it registers the call, names it in the
-//! call, and writes what arrives there to the client, changing only the
-//! protocol. The event servers route by that channel; the gateway sorts
-//! nothing out. It keeps no routing state: it can be run as many times as
+//! Each API call is a channel of its own (a UUIDv7) and one claimable call
+//! event on it: the gateway subscribes the channel as one fan-out member,
+//! registers the call there, and writes what the worker sends back on the
+//! same channel to the client, changing only the protocol. The event servers
+//! hand the call to a worker by its type and the answer to the gateway by
+//! the channel; the gateway sorts nothing out. It keeps no routing state: it can be run as many times as
 //! wanted, behind any load balancer, without affinity.
 //!
 //! | module | what it is |
@@ -15,7 +15,7 @@
 //! | [`session`] | the session id: read in the original precedence, issued when absent |
 //! | [`accept`] | body admission, JSON collection, large bodies as part series |
 //! | [`dispatch`] | one request to one call event |
-//! | [`answer`] | the request's answer channel to one HTTP response; cancel on drop |
+//! | [`answer`] | the request's channel to one HTTP response; cancel (and delete) on drop |
 //! | [`errors`] | apibond's error envelopes |
 //! | [`models`] | `GET /v1/models` |
 
@@ -52,7 +52,7 @@ pub struct Gateway {
     pub buffer: Arc<Semaphore>,
     /// Registers calls, status asks, body parts and cancels.
     pub producer: Producer,
-    /// One member per request in progress, subscribed to its answer channel.
+    /// One member per request in progress, subscribed to its channel.
     pub fanout: Fanout,
 }
 

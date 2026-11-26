@@ -1,19 +1,20 @@
 //! The apibond worker: the half of apibond that talks to the inference servers.
 //!
-//! It joins `apibond.call` and `apibond.part` on every event server with a
-//! window as wide as its backend capacity, and for every call it starts it
-//! routes (session table, load, state ownership), relays the upstream
-//! response as fragments on the request's own answer channel (named in the
-//! call), and registers the result there together with its completion.
+//! It joins the call, status and part types on every event server — by type,
+//! on no channel: every request is a channel of its own — with a call window
+//! as wide as its backend capacity. For every call it starts it routes
+//! (session table, load, state ownership), relays the upstream response as
+//! fragments on the call's own channel, and registers the result there
+//! together with its completion.
 //!
 //! | module | what it is |
 //! | --- | --- |
 //! | [`routing`] | backends, model pools, the session and ownership tables, selection |
 //! | [`relay`] | one call from start to result: upstream request, response relay |
 //! | [`parts`] | the local part store for large request bodies |
-//! | [`cancel`] | client disconnects observed as dispatch events |
+//! | [`cancel`] | client disconnects: a cancel on the running call's channel |
 //! | [`maintenance`] | the optional backend health and queue probes |
-//! | [`service`] | the two services and their windows |
+//! | [`service`] | the three services (by type) and their windows |
 
 pub mod cancel;
 pub mod maintenance;
@@ -28,7 +29,6 @@ use parts::PartStore;
 use relay::Relay;
 use routing::Routing;
 use ruvent_client::link::Connector;
-use ruvent_client::observer::Observer;
 use ruvent_client::servers::ServerList;
 use ruvent_client::worker::{Worker, WorkerConfig, WorkerStats};
 use std::sync::Arc;
@@ -40,7 +40,6 @@ pub struct ApibondWorker {
     worker: Option<Worker>,
     pub routing: Arc<Routing>,
     pub relay: Arc<Relay>,
-    _observer: Observer,
     cancels: JoinHandle<()>,
     maintenance: Option<JoinHandle<()>>,
 }
@@ -75,10 +74,9 @@ impl ApibondWorker {
         let routing = Routing::new(config.clone(), env)?;
         let events = config.events.clone();
         let parts = Arc::new(PartStore::new(&events.parts_dir, Duration::from_secs(events.series_keep_secs)));
-        let cancels = Arc::new(CancelBook::default());
+        let (cancels, cancel_task) = CancelBook::watch(connector.clone(), servers, credential.clone());
         let slots = events.slots.unwrap_or_else(|| u32::try_from(routing.capacity()).unwrap_or(u32::MAX));
-        let relay = Arc::new(Relay { routing: routing.clone(), client: client.clone(), parts: parts.clone(), cancels: cancels.clone(), events: events.clone(), per_server: Default::default() });
-        let (observer, cancel_task) = cancels.watch(connector.clone(), servers, credential.clone());
+        let relay = Arc::new(Relay { routing: routing.clone(), client: client.clone(), parts: parts.clone(), cancels, events: events.clone(), per_server: Default::default() });
         let worker_config = WorkerConfig { credential, shutdown_grace: Duration::from_secs(config.transport.shutdown_timeout_secs), ..WorkerConfig::default() };
         let worker = Worker::builder(connector, servers)
             .service(service::calls(&relay, slots))
@@ -87,7 +85,7 @@ impl ApibondWorker {
             .config(worker_config)
             .start();
         let maintenance = maintenance::spawn(&routing, client);
-        Ok(ApibondWorker { worker: Some(worker), routing, relay, _observer: observer, cancels: cancel_task, maintenance })
+        Ok(ApibondWorker { worker: Some(worker), routing, relay, cancels: cancel_task, maintenance })
     }
 
     pub fn stats(&self) -> WorkerStats {

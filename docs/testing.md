@@ -57,8 +57,8 @@ target/release/apibond-harness bench  --server ../ruvent/target/release/ruvent-s
 
 | 파일 | 내용 |
 | --- | --- |
-| [tests/reports/unit/](../tests/reports/unit/) | fmt·clippy·전체 시험 실행 기록. 최종: `20261126_141011` 68 통과·0 실패(ruvent v4.8) |
-| [tests/reports/acceptance/](../tests/reports/acceptance/) | 실제 프로세스 인수. 최종: `20261126_135521` 7/7(ruvent v4.8: 요청별 응답 채널, 재시작 판정은 재실행 0). 그 전: `20261126_000713` 7/7(v4.7), `20261125_220238` 7/7(v4.6) |
+| [tests/reports/unit/](../tests/reports/unit/) | fmt·clippy·전체 시험 실행 기록. 최종: `20261126_200054` 68 통과·0 실패(ruvent v4.9). 그 전: `20261126_141011` 68 통과(v4.8) |
+| [tests/reports/acceptance/](../tests/reports/acceptance/) | 실제 프로세스 인수. 최종: `20261126_200310` 7/7(ruvent v4.9: 요청 = UUIDv7 채널, 워커는 타입 참여). 그 전: `20261126_135521` 7/7(v4.8: 요청별 응답 채널, 재시작 판정은 재실행 0), `20261126_000713` 7/7(v4.7), `20261125_220238` 7/7(v4.6) |
 | [tests/reports/performance/](../tests/reports/performance/) | 원본 대비 측정 |
 
 인수 기록의 경과(지운 것 없음):

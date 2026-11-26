@@ -1,5 +1,5 @@
 //! A streamed piece of an answer: a dispatch event of type
-//! [`crate::names::FRAGMENT`] on the request's answer channel, sent by the
+//! [`crate::names::FRAGMENT`] on the request's channel, sent by the
 //! worker on its work connection while it relays (`Context::emit_now`). The
 //! result follows on the same connection, so they arrive in the order sent.
 //!

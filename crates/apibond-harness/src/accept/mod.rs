@@ -336,7 +336,7 @@ async fn server_restart(w: &mut World) -> Value {
     let fresh_since_up = started.elapsed().as_millis() as u64 - up_at;
     record(
         "이벤트 서버 정상 재시작",
-        // The result is a dispatch on the request's answer channel now: keeping it
+        // The result is a dispatch on the request's channel now: keeping it
         // across an event-server restart is the worker's business, not the event
         // server's (user decision, plan v4.8). What the server still owes: a graceful
         // restart keeps the claims, so nothing runs twice. Results are observed.
