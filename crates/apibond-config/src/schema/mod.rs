@@ -116,8 +116,8 @@ pub struct Events {
     /// The environment variable holding the event-server service token. `None`: empty token.
     pub token_env: Option<String>,
     /// How long a call may take until its answer starts: waiting in the event
-    /// server's queue (the call event's `expires`), for backend capacity and
-    /// for its body parts. The gateway answers 504 past it.
+    /// server's queue, for backend capacity and for its body parts. The
+    /// gateway answers 504 past it and deletes the call if it still waits.
     pub call_deadline_ms: u64,
     /// Gateway: the longest gap between two parts of an answer once it
     /// started. `None`: no limit (a stream may go quiet for as long as it likes).
@@ -144,6 +144,10 @@ pub struct Events {
     pub slots: Option<u32>,
     /// Worker: parts stored at once.
     pub part_slots: u32,
+    /// Worker: a call whose event failed this many times (lease expiries,
+    /// crashed runs) is answered with an error instead of run again. The event
+    /// servers only count failures; the limit is the worker's (ruvent plan 9.15).
+    pub max_failures: u16,
 }
 
 impl Default for Events {
@@ -163,6 +167,7 @@ impl Default for Events {
             series_keep_secs: 600,
             slots: None,
             part_slots: 16,
+            max_failures: 5,
         }
     }
 }

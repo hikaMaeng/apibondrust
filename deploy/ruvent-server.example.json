@@ -6,11 +6,7 @@
     {
       "name": "apibond",
       "token": "apibond-secret-change-me",
-      "methods": ["register_claimable", "register_dispatch", "claim", "complete", "delete", "subscribe", "unsubscribe"],
-      "types": ["1-3", "100-102"]
+      "methods": ["register_claimable", "register_dispatch", "claim", "complete", "delete", "subscribe", "unsubscribe"]
     }
-  ],
-  "types": {
-    "default": { "isolate_after": 5 }
-  }
+  ]
 }

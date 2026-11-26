@@ -1,0 +1,100 @@
+# apibondrust unit run 20261126_203519 (ruvent v5: minimal server)
+## cargo fmt --all --check
+exit=0
+## cargo clippy --workspace --all-targets -- -D warnings
+    Checking ruvent v0.1.0 (F:\dev\ruvent\crates\ruvent)
+    Checking apibond-config v0.1.0 (F:\dev\apibondrust\crates\apibond-config)
+    Checking apibond-native v0.1.0 (F:\dev\apibondrust\crates\apibond-native)
+    Checking ruvent-protocol v0.1.0 (F:\dev\ruvent\crates\ruvent-protocol)
+    Checking ruvent-client v0.1.0 (F:\dev\ruvent\crates\ruvent-client)
+    Checking ruvent-proxy v0.1.0 (F:\dev\ruvent\crates\ruvent-proxy)
+    Checking apibond-worker v0.1.0 (F:\dev\apibondrust\crates\apibond-worker)
+    Checking apibond-gateway v0.1.0 (F:\dev\apibondrust\crates\apibond-gateway)
+    Checking apibond-testkit v0.1.0 (F:\dev\apibondrust\crates\apibond-testkit)
+    Checking apibond-harness v0.1.0 (F:\dev\apibondrust\crates\apibond-harness)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.08s
+exit=0
+## cargo test --workspace
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling ruvent v0.1.0 (F:\dev\ruvent\crates\ruvent)
+   Compiling apibond-config v0.1.0 (F:\dev\apibondrust\crates\apibond-config)
+   Compiling apibond-native v0.1.0 (F:\dev\apibondrust\crates\apibond-native)
+   Compiling ruvent-protocol v0.1.0 (F:\dev\ruvent\crates\ruvent-protocol)
+   Compiling ruvent-client v0.1.0 (F:\dev\ruvent\crates\ruvent-client)
+   Compiling ruvent-proxy v0.1.0 (F:\dev\ruvent\crates\ruvent-proxy)
+   Compiling apibond-worker v0.1.0 (F:\dev\apibondrust\crates\apibond-worker)
+   Compiling apibond-gateway v0.1.0 (F:\dev\apibondrust\crates\apibond-gateway)
+   Compiling apibond-testkit v0.1.0 (F:\dev\apibondrust\crates\apibond-testkit)
+   Compiling apibond-harness v0.1.0 (F:\dev\apibondrust\crates\apibond-harness)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 24.12s
+     Running unittests src\lib.rs (target\debug\deps\apibond_config-502806f6eaceb688.exe)
+
+running 4 tests
+test tests::event_sizes_must_fit_one_event ... ok
+test tests::secrets_come_from_the_given_environment ... ok
+test tests::configuration_failures_are_explicit ... ok
+test tests::json_input_idle_configuration_defaults_null_and_zero ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\deps\apibond_gateway-e8cc39a00cae386d.exe)
+
+running 2 tests
+test endpoint::tests::the_route_table_matches_the_original ... ok
+test session::tests::precedence_and_agent_scoping ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs (target\debug\deps\apibond_gateway-4441fa63f0bcaf9e.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs (target\debug\deps\apibond_harness-e9f8c85505787538.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\deps\apibond_native-3627f161654942a0.exe)
+
+running 6 tests
+test rewrite::tests::a_plan_produces_the_same_bytes_as_the_in_memory_rewrite ... ok
+test headers::tests::nominated_hop_headers_and_credentials_are_dropped ... ok
+test inspect::tests::embeddings_never_read_state_fields ... ok
+test inspect::tests::escaped_duplicate_rejected ... ok
+test inspect::tests::preserves_payload_and_ignores_metadata ... ok
+test probe::tests::probe_split_and_late_id ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running unittests src\lib.rs (target\debug\deps\apibond_testkit-9c6de1885a6af658.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\answer_limits.rs (target\debug\deps\answer_limits-7cea51f609d2dbbb.exe)
+
+running 2 tests
+test a_client_that_falls_behind_the_backlog_is_cut_not_shortened ... FAILED
+test the_answer_idle_limit_is_a_gap_not_a_total ... ok
+
+failures:
+
+---- a_client_that_falls_behind_the_backlog_is_cut_not_shortened stdout ----
+
+thread 'a_client_that_falls_behind_the_backlog_is_cut_not_shortened' (54836) panicked at crates\apibond-testkit\tests\answer_limits.rs:61:83:
+called `Result::unwrap()` on an `Err` value: reqwest::Error { kind: Request, url: "http://127.0.0.1:61549/v1/chat/completions", source: hyper_util::client::legacy::Error(SendRequest, hyper::Error(IncompleteMessage)) }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_client_that_falls_behind_the_backlog_is_cut_not_shortened
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.53s
+
+error: test failed, to rerun pass `-p apibond-testkit --test answer_limits`
+exit=101

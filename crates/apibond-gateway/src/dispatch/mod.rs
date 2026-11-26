@@ -24,7 +24,6 @@ use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use ruvent::Envelope;
 use std::sync::Arc;
-use std::time::Duration;
 
 fn json_type(headers: &HeaderMap) -> bool {
     headers
@@ -45,12 +44,11 @@ pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, Ap
     if path == "/v1/models" && method == Method::GET {
         return Ok(axum::Json(crate::models::models(&gw.config, request.headers().contains_key("anthropic-version"))).into_response());
     }
-    let deadline = Duration::from_millis(gw.config.events.call_deadline_ms);
     if path == "/status" && method == Method::GET {
         let permit = gw.requests.clone().try_acquire_owned().map_err(|_| failure(503, "global request limit reached"))?;
         // The status ask is its own channel; its payload is empty.
         let answer = answer::open(&gw.fanout).await?;
-        let sent = gw.producer.send(Envelope::claimable(answer.channel, STATUS, Bytes::new()).with_expires(deadline)).await.map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;
+        let sent = gw.producer.send(Envelope::claimable(answer.channel, STATUS, Bytes::new())).await.map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;
         let guard = CancelGuard::new(gw.producer.clone(), answer.channel, Some(sent));
         return answer::answer(answer, guard, permit, Extra { issued_session: None }, answer::Limits::of(&gw.config.events)).await;
     }
@@ -70,7 +68,7 @@ pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, Ap
     let path_query = request.uri().path_and_query().map(|s| s.as_str()).unwrap_or(&path).to_string();
     let (parts, body) = request.into_parts();
     let content_length = parts.headers.get("content-length").map(|v| v.to_str().ok().and_then(|s| s.parse::<usize>().ok()).ok_or_else(|| failure(400, "invalid Content-Length"))).transpose()?;
-    let sink = Parts { producer: &gw.producer, inline_max: gw.config.events.inline_body_bytes, part_bytes: gw.config.events.part_bytes, deadline };
+    let sink = Parts { producer: &gw.producer, inline_max: gw.config.events.inline_body_bytes, part_bytes: gw.config.events.part_bytes };
     let mut meta = Metadata::default();
     let mut body_budget = None;
     let mut inspected_body = None;
@@ -184,7 +182,7 @@ pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, Ap
     };
     let payload = head.encode(&wire_headers(&clean_headers(&parts.headers, true)), &inline);
     drop(inline);
-    let sent = gw.producer.send(Envelope::claimable(answer.channel, CALL, payload).with_expires(deadline)).await.map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;
+    let sent = gw.producer.send(Envelope::claimable(answer.channel, CALL, payload)).await.map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;
     // The body is in the event now: its admission bytes are free (the original
     // released them once the upstream request was sent).
     drop(body_budget);

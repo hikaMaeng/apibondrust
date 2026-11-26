@@ -1,0 +1,241 @@
+# apibondrust unit run 20261126_203952 (ruvent v5: minimal server)
+## cargo fmt --all --check
+exit=0
+## cargo clippy --workspace --all-targets -- -D warnings
+    Checking ruvent v0.1.0 (F:\dev\ruvent\crates\ruvent)
+    Checking ruvent-protocol v0.1.0 (F:\dev\ruvent\crates\ruvent-protocol)
+    Checking ruvent-client v0.1.0 (F:\dev\ruvent\crates\ruvent-client)
+    Checking ruvent-proxy v0.1.0 (F:\dev\ruvent\crates\ruvent-proxy)
+    Checking apibond-worker v0.1.0 (F:\dev\apibondrust\crates\apibond-worker)
+    Checking apibond-gateway v0.1.0 (F:\dev\apibondrust\crates\apibond-gateway)
+    Checking apibond-testkit v0.1.0 (F:\dev\apibondrust\crates\apibond-testkit)
+    Checking apibond-harness v0.1.0 (F:\dev\apibondrust\crates\apibond-harness)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.82s
+exit=0
+## cargo test --workspace
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.81s
+     Running unittests src\lib.rs (target\debug\deps\apibond_config-502806f6eaceb688.exe)
+
+running 4 tests
+test tests::event_sizes_must_fit_one_event ... ok
+test tests::secrets_come_from_the_given_environment ... ok
+test tests::configuration_failures_are_explicit ... ok
+test tests::json_input_idle_configuration_defaults_null_and_zero ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\deps\apibond_gateway-e8cc39a00cae386d.exe)
+
+running 2 tests
+test endpoint::tests::the_route_table_matches_the_original ... ok
+test session::tests::precedence_and_agent_scoping ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs (target\debug\deps\apibond_gateway-4441fa63f0bcaf9e.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs (target\debug\deps\apibond_harness-e9f8c85505787538.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\deps\apibond_native-3627f161654942a0.exe)
+
+running 6 tests
+test inspect::tests::embeddings_never_read_state_fields ... ok
+test headers::tests::nominated_hop_headers_and_credentials_are_dropped ... ok
+test rewrite::tests::a_plan_produces_the_same_bytes_as_the_in_memory_rewrite ... ok
+test inspect::tests::escaped_duplicate_rejected ... ok
+test inspect::tests::preserves_payload_and_ignores_metadata ... ok
+test probe::tests::probe_split_and_late_id ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running unittests src\lib.rs (target\debug\deps\apibond_testkit-9c6de1885a6af658.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\answer_limits.rs (target\debug\deps\answer_limits-7cea51f609d2dbbb.exe)
+
+running 2 tests
+test a_client_that_falls_behind_the_backlog_is_cut_not_shortened ... ok
+test the_answer_idle_limit_is_a_gap_not_a_total ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.55s
+
+     Running tests\auth.rs (target\debug\deps\auth-3956fdc9e0de6604.exe)
+
+running 1 test
+test authentication_scope_and_upstream_credential_replacement ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests\embeddings.rs (target\debug\deps\embeddings-5c0178eec8a0eb4e.exe)
+
+running 4 tests
+test embeddings_preserve_single_and_batch_inputs_without_splitting ... ok
+test embeddings_native_errors_and_invalid_json_are_preserved_or_rejected ... ok
+test embeddings_endpoint_requires_its_own_capability ... ok
+test embeddings_options_and_extensions_remain_opaque ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests\failures.rs (target\debug\deps\failures-9b697f4e963eea7c.exe)
+
+running 6 tests
+test body_limits_and_duplicate_keys_and_type_errors ... ok
+test chunked_memory_admission_never_waits_with_partial_reservations ... ok
+test a_configured_header_timeout_answers_504 ... ok
+test the_global_request_limit_answers_503_before_any_event ... ok
+test review_small_chunked_requests_release_upload_budget_before_inference_finishes ... ok
+test session_connect_failure_does_not_replay_and_next_stateless_request_can_move ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.09s
+
+     Running tests\json_body_idle.rs (target\debug\deps\json_body_idle-fd9e98b437c17ce5.exe)
+
+running 3 tests
+test stalled_json_uploads_timeout_and_release_all_admission ... ok
+test null_input_idle_timeout_retains_until_caller_cancels ... ok
+test progressing_json_and_long_inference_outlive_input_idle_limit ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+
+     Running tests\maintenance.rs (target\debug\deps\maintenance-d3988c8562babd29.exe)
+
+running 3 tests
+test successful_reassignment_updates_affinity_and_session_counts ... ok
+test failed_reassignment_preserves_affinity_when_the_owner_recovers ... ok
+test maintenance_discards_failed_and_invalid_queue_samples ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+
+     Running tests\multi_server.rs (target\debug\deps\multi_server-929c301e26db5a23.exe)
+
+running 1 test
+test calls_spread_over_two_event_servers_and_all_are_answered ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests\native.rs (target\debug\deps\native-e6c19e5fefe6dc13.exe)
+
+running 6 tests
+test review_resource_paths_cannot_normalize_outside_the_api ... ok
+test review_tool_arguments_and_null_fields_remain_opaque ... ok
+test raw_opt_in_and_native_errors_and_headers ... ok
+test late_response_id_and_unexpected_encoding ... ok
+test native_protocols_and_multimodal_bytes ... ok
+test bodies_larger_than_one_event_travel_as_a_part_series ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.28s
+
+     Running tests\sessions.rs (target\debug\deps\sessions-7cab7433d326398b.exe)
+
+running 4 tests
+test a_request_without_a_session_gets_one_and_keeps_its_backend_with_it ... ok
+test claude_agents_balance_and_keep_their_own_affinity ... ok
+test concurrent_first_session_is_atomic_and_new_sessions_balance ... ok
+test concurrent_claude_agents_use_both_backends_without_moving_an_agent ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+
+     Running tests\state.rs (target\debug\deps\state-c57f75425dda92e8.exe)
+
+running 5 tests
+test files_upload_reference_and_content ... ok
+test state_conflicts_and_untracked_handles_require_existing_pin ... ok
+test a_large_upload_streams_as_parts ... ok
+test response_ids_native_lifecycle_and_unknown_state ... ok
+test default_no_header_timeout_and_family_conflict ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.35s
+
+     Running tests\streaming.rs (target\debug\deps\streaming-0cbb8deec8206b2d.exe)
+
+running 3 tests
+test a_client_disconnect_cancels_the_relay ... ok
+test streaming_holds_capacity_and_cancels ... ok
+test stream_fragments_arrive_in_order ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.97s
+
+     Running unittests src\lib.rs (target\debug\deps\apibond_wire-90894cc66f47d8a2.exe)
+
+running 7 tests
+test part::tests::cutting_covers_the_body_exactly ... ok
+test fragment::tests::head_and_body_fragments_round_trip ... ok
+test frame::tests::truncated_frames_are_rejected ... ok
+test call::tests::a_call_round_trips_with_its_series_reference ... ok
+test outcome::tests::every_outcome_round_trips ... ok
+test frame::tests::round_trip_keeps_body_bytes_and_non_utf8_header_values ... ok
+test part::tests::parts_round_trip_and_bad_ones_are_rejected ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\deps\apibond_worker-5369391b14759f38.exe)
+
+running 11 tests
+test cancel::tests::a_cancel_wakes_its_relay_and_one_for_no_running_call_is_dropped ... ok
+test routing::tests::no_eligible_backend_fails_at_once ... ok
+test routing::tests::shared_backend_capacity_and_map_lru ... ok
+test relay::body::tests::a_series_body_with_a_rewrite_equals_the_in_memory_one ... ok
+test parts::tests::out_of_order_and_duplicate_parts_complete_the_series_once ... ok
+test parts::tests::a_new_series_sweeps_stale_ones ... ok
+test parts::tests::a_wrong_length_or_missing_parts_end_at_the_deadline ... ok
+test parts::tests::concurrent_stores_complete_once ... ok
+test routing::tests::a_full_backend_makes_the_call_wait_until_capacity_is_given_back ... ok
+test routing::tests::review_state_lru_is_bounded_and_collisions_need_a_pin ... ok
+test routing::tests::review_sorting_snapshots_remain_ordered_with_live_counter_changes ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.22s
+
+     Running unittests src\main.rs (target\debug\deps\apibond_worker-6c75cbdb7dfb6cfe.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests apibond_config
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests apibond_gateway
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests apibond_native
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests apibond_testkit
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests apibond_wire
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests apibond_worker
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+exit=0

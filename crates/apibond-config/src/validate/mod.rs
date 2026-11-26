@@ -94,8 +94,16 @@ impl Config {
             secret(env, name)?;
         }
         let sized = |v: usize| v > 0 && v <= EVENT_ROOM;
-        if e.call_deadline_ms == 0 || e.answer_idle_ms == Some(0) || e.run_limit_ms == 0 || e.fragment_backlog == 0 || e.series_keep_secs == 0 || e.part_slots == 0 || e.slots == Some(0) {
-            return Err("events: deadlines, buffers and slots must be positive".into());
+        if e.call_deadline_ms == 0
+            || e.answer_idle_ms == Some(0)
+            || e.run_limit_ms == 0
+            || e.fragment_backlog == 0
+            || e.series_keep_secs == 0
+            || e.part_slots == 0
+            || e.slots == Some(0)
+            || e.max_failures == 0
+        {
+            return Err("events: deadlines, buffers, slots and max_failures must be positive".into());
         }
         if !sized(e.inline_body_bytes) || !sized(e.part_bytes) || !sized(e.fragment_bytes) || !sized(e.inline_response_bytes) {
             return Err("events: inline_body_bytes, part_bytes, fragment_bytes and inline_response_bytes must be 1..15 MiB".into());

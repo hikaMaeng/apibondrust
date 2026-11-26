@@ -7,9 +7,9 @@ pub const TOKEN: &str = "apibond-harness-token";
 pub const TOKEN_ENV: &str = "APIBOND_EVENTS_TOKEN";
 
 /// One `ruvent-server`: a journal (calls and parts survive a restart), one
-/// service credential for both apibond programs, granted apibond's types
-/// (1–3 claimable work, 100–102 dispatch on a request's channel). Channels
-/// appear nowhere: every request is a UUIDv7 channel of its own.
+/// service credential for both apibond programs. A grant is methods only;
+/// channels and types appear nowhere: every request is a UUIDv7 channel of
+/// its own, and the server has no per-type settings (ruvent plan 9.15).
 pub fn event_server(listen: &str, data: &Path) -> Value {
     json!({
         "listen": listen,
@@ -18,12 +18,8 @@ pub fn event_server(listen: &str, data: &Path) -> Value {
         "credentials": [{
             "name": "apibond",
             "token": TOKEN,
-            "methods": ["register_claimable", "register_dispatch", "claim", "complete", "delete", "subscribe", "unsubscribe"],
-            "types": ["1-3", "100-102"]
-        }],
-        "types": {
-            "default": { "isolate_after": 5 }
-        }
+            "methods": ["register_claimable", "register_dispatch", "claim", "complete", "delete", "subscribe", "unsubscribe"]
+        }]
     })
 }
 

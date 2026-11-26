@@ -58,6 +58,12 @@ impl Relay {
                 return Ok(());
             }
         };
+        // The event servers count failures and never act on them: the limit is ours.
+        if cx.failures() >= self.events.max_failures {
+            let message = format!("the call failed {} times; apibond gives up (events.max_failures)", cx.failures());
+            cx.emit_dispatch(cx.channel(), OUTCOME, Outcome::fail(502, message).encode());
+            return Ok(());
+        }
         let registration = self.cancels.register(cx.channel()).await;
         let series = match &head.body {
             BodyRef::Series { id, .. } => Some(id.clone()),

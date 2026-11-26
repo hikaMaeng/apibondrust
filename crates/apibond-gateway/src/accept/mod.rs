@@ -86,8 +86,6 @@ pub struct Parts<'a> {
     pub producer: &'a Producer,
     pub inline_max: usize,
     pub part_bytes: usize,
-    /// The parts' `expires`: the call's deadline.
-    pub deadline: Duration,
 }
 
 impl Parts<'_> {
@@ -99,7 +97,7 @@ impl Parts<'_> {
 
     async fn send(&self, head: &PartHead, bytes: &[u8]) -> Result<(), ApiError> {
         let channel = head.series.parse::<ruvent::Channel>().map_err(|_| failure(500, "a series id is its channel"))?;
-        let event = Envelope::claimable(channel, PART, head.encode(bytes)).with_expires(self.deadline);
+        let event = Envelope::claimable(channel, PART, head.encode(bytes));
         self.producer.send(event).await.map(|_| ()).map_err(|e| failure(503, format!("event servers refused the request body: {e}")))
     }
 
