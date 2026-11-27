@@ -36,7 +36,7 @@
 
 ## HTTP
 
-경로·헤더·오류 봉투는 원본 [api.md](../../apibond/docs/api.md)와 같다. 더해진 것:
+경로·헤더·오류 봉투는 원본 [api.md](https://github.com/hikaMaeng/apibond/blob/main/docs/api.md)와 같다. 더해진 것:
 
 * 응답 헤더 `x-apibond-session-id`: 요청에 세션이 없어 게이트웨이가 발급했을 때. 다음 요청에 그대로 보내면 같은 백엔드로 간다.
 * `GET /status`: 워커의 라우팅 상태 + `events.calls_per_server`.

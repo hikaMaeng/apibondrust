@@ -1,31 +1,47 @@
 # apibondrust
 
-OpenAI Chat·Anthropic Messages·Responses·Embeddings 요청을 여러 추론 서버로 나누는 중계기 [apibond](../apibond)를
-이벤트 서버 라이브러리 [ruvent](../ruvent)(개편 계획 v4.9) 위에 **게이트웨이와 워커로 분해해** 다시 세운 것이다.
-ruvent 개편을 실제 적용에서 검증하는 프로젝트이기도 하다.
+OpenAI Chat, Anthropic Messages, Responses, Embeddings 요청을 여러 추론 서버로 나눠 보내는 중계기다. 한 프로세스로 된
+원본 [apibond](https://github.com/hikaMaeng/apibond)를 이벤트 서버 라이브러리 [ruvent](https://github.com/hikaMaeng/ruvent)
+위에서 게이트웨이와 워커로 나눠 다시 만들었다. ruvent를 실제 서비스에 적용해 보는 첫 응용이기도 하다.
 
 ```text
-client ─HTTP─► apibond-gateway ──CALL(착수용, 요청 채널)──► ruvent-server(들) ──타입 참여·창──► apibond-worker ─HTTP─► 추론 서버
-               (인증·경로·본문·세션 id)     ◄── 조각 + 결과(발송, 같은 요청 채널: UUIDv7) ──    (착수 시점 라우팅·중계)
+클라이언트 ─HTTP─► apibond-gateway ──요청(착수용, 요청마다 새 채널)──► ruvent-server ──타입 참여──► apibond-worker ─HTTP─► 추론 서버
+                   인증 · 경로 · 본문 · 세션 id   ◄── 스트리밍 조각 + 결과(발송, 같은 채널) ──   착수할 때 추론 서버 선택 · 중계
 ```
 
-| 문서 | 내용 |
+| 프로그램 | 하는 일 |
 | --- | --- |
-| [docs/overview.md](docs/overview.md) | 무엇을, 왜: 사용자 개념과 v4.9 대응, 원본과 달라진 점 |
-| [docs/architecture.md](docs/architecture.md) | 구조: 크레이트·폴더, 이벤트와 payload, 상태 선언 |
-| [docs/usage.md](docs/usage.md) | 설정과 실행 |
-| [docs/testing.md](docs/testing.md) | 시험 지도, 인수와 측정 실행법, 보고서 |
+| `apibond-gateway` | 클라이언트의 HTTP 요청을 받는 프록시. 요청마다 UUIDv7 채널을 만들어 먼저 구독한 뒤 그 채널에 요청을 착수용 이벤트로 등록한 뒤 같은 채널로 오는 조각을 클라이언트에 그대로 흘림 |
+| `apibond-worker` | 타입으로 참여한 워커. 착수하는 순간 세션 표와 부하를 보고 추론 서버를 고른다. 응답은 조각 단위로 같은 채널에 발송 |
+| `ruvent-server` | 이벤트 서버(ruvent 저장소의 실행 파일). 8 MiB를 넘는 요청 본문은 4 MiB 조각으로 나뉘어 저널에 기록 |
 
-## 빠른 실행
+게이트웨이는 상태가 없어 몇 대든 둘 수 있다. 워커 서버는 세션 표와 백엔드 소유 표를 쥐고 있어 한 대를 전제로 한다.
+추론 서버가 모두 차 있으면 503으로 바로 답하지 않는다. 요청이 이벤트 서버에서 호출 기한까지 기다린다.
+
+## 받아서 빌드하기
+
+ruvent를 `../ruvent` 상대 경로로 참조하므로 두 저장소를 같은 폴더 아래에 나란히 받는다. Rust 1.89 이상이 필요하다.
 
 ```sh
+git clone https://github.com/hikaMaeng/ruvent
+git clone https://github.com/hikaMaeng/apibondrust
+cd apibondrust
 cargo build --release
-# 이벤트 서버(ruvent 저장소에서)
-cargo run --release -p ruvent-server -- deploy/ruvent-server.example.json
-# 워커와 게이트웨이(같은 설정 파일)
-APIBOND_EVENTS_TOKEN=apibond-secret-change-me target/release/apibond-worker  --config apibond.json
-APIBOND_EVENTS_TOKEN=apibond-secret-change-me target/release/apibond-gateway --config apibond.json
 ```
+
+## 실행
+
+이벤트 서버, 워커, 게이트웨이 순서로 띄운다. 워커와 게이트웨이는 같은 설정 파일을 쓴다.
+
+```sh
+# 이벤트 서버(ruvent 저장소에서)
+cargo run --release -p ruvent-server -- ../apibondrust/deploy/ruvent-server.example.json
+# 워커와 게이트웨이(apibondrust 저장소에서)
+APIBOND_EVENTS_TOKEN=apibond-secret-change-me target/release/apibond-worker  --config apibond.example.json
+APIBOND_EVENTS_TOKEN=apibond-secret-change-me target/release/apibond-gateway --config apibond.example.json
+```
+
+설정 항목과 추론 서버 목록 쓰는 법은 [docs/usage.md](docs/usage.md)에 있다.
 
 ## 검증
 
@@ -35,4 +51,21 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-실제 프로세스 인수와 원본 대비 측정은 [docs/testing.md](docs/testing.md).
+| 무엇 | 결과 | 기록 |
+| --- | --- | --- |
+| 단위 · 통합 시험(ruvent 5.1) | 68개 통과, 0개 실패 | `tests/reports/unit/20261126_220119.txt` |
+| 실제 프로세스 인수 시험 | 최종 7/7. 같은 판본의 첫 두 실행은 2/7이었고 원인 미확인 | `tests/reports/acceptance/` |
+| 원본 대비 측정(2026-11-25) | 1 KiB, 동시 64: p50 1.311 → 1.857 ms, 처리량 25572 → 20472 req/s. 16 MiB, 동시 64: 처리량 57.7 → 13.3 req/s | `tests/reports/performance/20261125_220425-compare.md` |
+
+큰 본문에서 느린 이유는 원본이 본문을 상위 서버로 바로 흘리는 데 비해, 여기서는 게이트웨이 → 이벤트 서버 → 워커로 옮기고
+8 MiB가 넘으면 조각으로 나눠 저널에 쓰기 때문이다. 단계별 시간은 재지 않았다. 인수 시험과 측정을 돌리는 방법은
+[docs/testing.md](docs/testing.md)에 있다.
+
+## 문서
+
+| 문서 | 내용 |
+| --- | --- |
+| [docs/overview.md](docs/overview.md) | 무엇을 왜 나눴나, 원본과 달라진 점 |
+| [docs/architecture.md](docs/architecture.md) | 크레이트와 폴더, 이벤트와 payload, 상태 |
+| [docs/usage.md](docs/usage.md) | 설정과 실행 |
+| [docs/testing.md](docs/testing.md) | 시험 지도, 인수와 측정 실행법, 보고서 |

@@ -2,7 +2,7 @@
 
 ## 개념 (사용자 원문 → v4.9 구현)
 
-원문은 [apibond-on-ruvent.md](../../ruvent/docs/proposals/apibond-on-ruvent.md) 1장이다.
+원문은 [apibond-on-ruvent.md](https://github.com/hikaMaeng/ruvent/blob/main/docs/proposals/apibond-on-ruvent.md) 1장이다.
 
 | 원문의 개념 | apibondrust의 구현 |
 | --- | --- |
