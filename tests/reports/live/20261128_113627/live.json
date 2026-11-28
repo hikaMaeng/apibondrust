@@ -1,0 +1,308 @@
+{
+  "base": "http://127.0.0.1:18180",
+  "binaries_sha256": {
+    "ruvent-server": "4bbe6b97542ae3b04d69e9104dd8d86b9d7506cf01d4510b0a783e6be2582eb8",
+    "apibond-gateway": "c823a00ea869cc73cef4aaf6c6cec96a444a3b0029b142ab4c0559904bbe796c",
+    "apibond-worker": "4770df163800bffbc8a38e9bc5bd830ab5414438729ccbe347bf7cba20b53fb4"
+  },
+  "config": {
+    "schema_version": 1,
+    "listen": "0.0.0.0:18180",
+    "inbound_auth": {
+      "mode": "none"
+    },
+    "runtime": {
+      "worker_threads": 8
+    },
+    "routing": {
+      "session_ttl_secs": 3600,
+      "state_ttl_secs": 86400,
+      "max_sessions_per_model": 10000,
+      "max_state_entries": 100000,
+      "strict_file_ownership": true,
+      "user_id_fallback": false
+    },
+    "backends": {
+      "qwen-dell": {
+        "base_url": "http://192.168.0.17:12345/v1",
+        "apis": [
+          "openai",
+          "anthropic",
+          "responses"
+        ],
+        "capacity": 10,
+        "cooldown_ms": 3000,
+        "auth": {
+          "scheme": "none"
+        }
+      },
+      "qwen-tuf": {
+        "base_url": "http://192.168.0.17:12345/v1",
+        "apis": [
+          "openai",
+          "anthropic",
+          "responses"
+        ],
+        "capacity": 10,
+        "cooldown_ms": 3000,
+        "auth": {
+          "scheme": "none"
+        }
+      },
+      "embedding-mp": {
+        "base_url": "http://192.168.0.17:12345/v1",
+        "apis": [
+          "embeddings"
+        ],
+        "auth": {
+          "scheme": "none"
+        }
+      }
+    },
+    "models": {
+      "qwen36-35b": {
+        "allow_raw": false,
+        "backends": [
+          {
+            "backend": "qwen-dell",
+            "model": "qwen36-35b:dell"
+          },
+          {
+            "backend": "qwen-tuf",
+            "model": "qwen36-35b:tuf"
+          }
+        ]
+      },
+      "embeddinggemma2:mp": {
+        "backends": [
+          {
+            "backend": "embedding-mp",
+            "model": "embeddinggemma2:mp"
+          }
+        ]
+      }
+    },
+    "events": {
+      "servers": [
+        "127.0.0.1:7400"
+      ],
+      "token_env": "APIBOND_EVENTS_TOKEN",
+      "parts_dir": "work/live/parts"
+    }
+  },
+  "status_after": {
+    "backends": [
+      {
+        "active": 0,
+        "available": true,
+        "capacity": 64,
+        "id": "embedding-mp",
+        "queued": 0
+      },
+      {
+        "active": 0,
+        "available": true,
+        "capacity": 10,
+        "id": "qwen-dell",
+        "queued": 0
+      },
+      {
+        "active": 0,
+        "available": true,
+        "capacity": 10,
+        "id": "qwen-tuf",
+        "queued": 0
+      }
+    ],
+    "events": {
+      "calls_per_server": {
+        "127.0.0.1:7400": 18
+      }
+    },
+    "models": {
+      "embeddinggemma2:mp": 2,
+      "qwen36-35b": 13
+    },
+    "state_entries": 1
+  },
+  "results": [
+    {
+      "check": "chat session 1",
+      "ok": true,
+      "status": 200,
+      "backend": "qwen-dell",
+      "upstream_model": "qwen36-35b:dell",
+      "ms": 6123,
+      "finish": "length",
+      "error": null
+    },
+    {
+      "check": "chat session 2",
+      "ok": true,
+      "status": 200,
+      "backend": "qwen-tuf",
+      "upstream_model": "qwen36-35b:tuf",
+      "ms": 2889,
+      "finish": "length",
+      "error": null
+    },
+    {
+      "check": "chat session 3",
+      "ok": true,
+      "status": 200,
+      "backend": "qwen-dell",
+      "upstream_model": "qwen36-35b:dell",
+      "ms": 6599,
+      "finish": "length",
+      "error": null
+    },
+    {
+      "check": "chat session 4",
+      "ok": true,
+      "status": 200,
+      "backend": "qwen-tuf",
+      "upstream_model": "qwen36-35b:tuf",
+      "ms": 2376,
+      "finish": "length",
+      "error": null
+    },
+    {
+      "check": "chat session 5",
+      "ok": true,
+      "status": 200,
+      "backend": "qwen-dell",
+      "upstream_model": "qwen36-35b:dell",
+      "ms": 3226,
+      "finish": "stop",
+      "error": null
+    },
+    {
+      "check": "chat session 6",
+      "ok": true,
+      "status": 200,
+      "backend": "qwen-tuf",
+      "upstream_model": "qwen36-35b:tuf",
+      "ms": 2512,
+      "finish": "length",
+      "error": null
+    },
+    {
+      "check": "chat session 7",
+      "ok": true,
+      "status": 200,
+      "backend": "qwen-dell",
+      "upstream_model": "qwen36-35b:dell",
+      "ms": 4659,
+      "finish": "length",
+      "error": null
+    },
+    {
+      "check": "chat session 8",
+      "ok": true,
+      "status": 200,
+      "backend": "qwen-tuf",
+      "upstream_model": "qwen36-35b:tuf",
+      "ms": 2425,
+      "finish": "length",
+      "error": null
+    },
+    {
+      "check": "chat uses both backends with the mapped models",
+      "ok": true,
+      "backend_to_model": {
+        "qwen-dell": [
+          "qwen36-35b:dell"
+        ],
+        "qwen-tuf": [
+          "qwen36-35b:tuf"
+        ]
+      }
+    },
+    {
+      "check": "session affinity",
+      "ok": true,
+      "backends": [
+        "qwen-dell",
+        "qwen-dell",
+        "qwen-dell"
+      ]
+    },
+    {
+      "check": "chat streaming",
+      "ok": true,
+      "status": 200,
+      "backend": "qwen-tuf",
+      "events": 65,
+      "first_event_ms": 618,
+      "ms": 2492,
+      "text_chars": 230
+    },
+    {
+      "check": "anthropic messages",
+      "ok": true,
+      "status": 200,
+      "backend": "qwen-dell",
+      "upstream_model": "qwen36-35b:dell",
+      "stop": "max_tokens",
+      "ms": 5647,
+      "error": null
+    },
+    {
+      "check": "anthropic messages streaming",
+      "ok": true,
+      "status": 200,
+      "backend": "qwen-tuf",
+      "events": 7,
+      "first_event_ms": 628,
+      "ms": 919
+    },
+    {
+      "check": "responses",
+      "ok": true,
+      "status": 200,
+      "backend": "qwen-dell",
+      "upstream_model": "qwen36-35b:dell",
+      "resp_status": "completed",
+      "ms": 6137,
+      "error": null
+    },
+    {
+      "check": "embeddings single",
+      "ok": true,
+      "status": 200,
+      "backend": "embedding-mp",
+      "upstream_model": "embeddinggemma2:mp",
+      "vectors": 1,
+      "dims": 768,
+      "ms": 93,
+      "error": null
+    },
+    {
+      "check": "embeddings batch of 3",
+      "ok": true,
+      "status": 200,
+      "backend": "embedding-mp",
+      "vectors": 3,
+      "indexes": [
+        0,
+        1,
+        2
+      ],
+      "ms": 121
+    },
+    {
+      "check": "embeddings refuses a chat-only model",
+      "ok": true,
+      "status": 503,
+      "error": "{\"error\":{\"code\":503,\"message\":\"no eligible backend has free capacity\",\"type\":\"overloaded_error\"}}"
+    },
+    {
+      "check": "unknown model refused",
+      "ok": true,
+      "status": 404,
+      "error": "{\"error\":{\"code\":404,\"message\":\"unknown public model\",\"type\":\"not_found_error\"}}"
+    }
+  ],
+  "passed": 18,
+  "total": 18
+}
