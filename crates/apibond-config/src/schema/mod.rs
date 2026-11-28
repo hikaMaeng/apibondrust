@@ -120,7 +120,10 @@ pub struct Events {
     /// gateway answers 504 past it and deletes the call if it still waits.
     pub call_deadline_ms: u64,
     /// Gateway: the longest gap between two parts of an answer once it
-    /// started. `None`: no limit (a stream may go quiet for as long as it likes).
+    /// started. `None` (the default, as the original sets no inference
+    /// deadline): no limit. An upstream that sends its response head first
+    /// and the body minutes later (non-streaming reasoning, long OCR) must not
+    /// be cut; the 300 s default this had cut such answers (2026-11-28).
     pub answer_idle_ms: Option<u64>,
     /// Worker: how long one call may run, streaming included.
     pub run_limit_ms: u64,
@@ -156,7 +159,7 @@ impl Default for Events {
             servers: vec!["127.0.0.1:7400".into()],
             token_env: None,
             call_deadline_ms: 600_000,
-            answer_idle_ms: Some(300_000),
+            answer_idle_ms: None,
             run_limit_ms: 3_600_000,
             inline_body_bytes: 8 * 1024 * 1024,
             part_bytes: 4 * 1024 * 1024,

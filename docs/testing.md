@@ -25,7 +25,7 @@ target/release/apibond-harness bench  --server ../ruvent/target/release/ruvent-s
 | 위치 | 무엇을 | 원본 대응 |
 | --- | --- | --- |
 | `apibond-wire` 단위 | 틀·호출·조각·결과·부분 왕복, 잘린 틀 거절 | — |
-| `apibond-config` 단위 | 설정 실패, JSON 유휴 기본값, 비밀 조회, 이벤트 크기 한도 | `configuration_failures_are_explicit`, `json_input_idle_configuration_defaults_null_and_zero` |
+| `apibond-config` 단위 | 설정 실패, JSON 유휴 기본값, 답 유휴 한도 기본값 없음, 비밀 조회, 이벤트 크기 한도 | `configuration_failures_are_explicit`, `json_input_idle_configuration_defaults_null_and_zero`, `answer_idle_defaults_to_no_limit_and_zero_is_invalid` |
 | `apibond-native` 단위 | 중복 키, 모델 치환(메모리·계획), 늦은 id, 헤더 거르기 | `inspect.rs` 단위 시험 |
 | `apibond-worker` 단위 | 용량 공유와 LRU, 상태 LRU와 충돌, 정렬 안정, **가득 찬 백엔드 대기와 반납 통지**, 조각 저장소(순서 섞임·중복·동시 완성 1회·기한·청소), 시리즈 본문 치환, 취소 장부 | `shared_backend_capacity_and_map_lru`, `review_state_lru_...`, `review_sorting_...` |
 | `apibond-gateway` 단위 | 경로표, 리소스 id, 세션 우선순위·발급 | `review_resource_paths_...`의 일부 |
@@ -38,7 +38,7 @@ target/release/apibond-harness bench  --server ../ruvent/target/release/ruvent-s
 | `…/maintenance.rs` | 건강 탐침과 재배정, 큐 표본 폐기 | 같은 이름(기대 둘을 바꿈, 시험 주석) |
 | `…/embeddings.rs`, `…/json_body_idle.rs` | 원본 그대로 | 같은 이름 |
 | `…/multi_server.rs` | 이벤트 엔진 2개에 호출 분산, 전량 응답 | — |
-| `…/answer_limits.rs` | 게이트웨이가 재는 답의 한도: 조각 사이 유휴(전체 길이가 아님), 느린 클라이언트의 `fragment_backlog` 초과는 짧은 본문이 아니라 오류 | — |
+| `…/answer_limits.rs` | 게이트웨이가 재는 답의 한도: 조각 사이 유휴(전체 길이가 아님), 기본 설정에서는 머리 뒤 무응답 구간에서 끊지 않음(2026-11-28 PDFit 300초 끊김), 느린 클라이언트의 `fragment_backlog` 초과는 짧은 본문이 아니라 오류 | `the_answer_idle_limit_is_a_gap_not_a_total`, `a_quiet_answer_is_not_cut_by_default`, `a_client_that_falls_behind_the_backlog_is_cut_not_shortened` |
 | `apibond-harness accept` | 실제 프로세스 셋 7 시나리오 | — |
 | `apibond-harness bench` | 원본 대 apibondrust 전송 측정 | `examples/bench.rs` |
 
@@ -57,7 +57,7 @@ target/release/apibond-harness bench  --server ../ruvent/target/release/ruvent-s
 
 | 파일 | 내용 |
 | --- | --- |
-| [tests/reports/unit/](../tests/reports/unit/) | fmt·clippy·전체 시험 실행 기록. 최종: `20261126_220119` 68 통과·0 실패(ruvent v5.1: 착수 = 이벤트 id + 워커 uuid, apibond 코드 변경 없음). 그 전: `20261126_203952` 68 통과·0 실패(ruvent v5). 그 직전 `20261126_203519`는 `answer_limits`의 `a_client_that_falls_behind_the_backlog_is_cut_not_shortened` 1건이 실패했다(응답 머리 전에 연결이 끊김, 조각 버퍼 2의 타이밍 경합으로 본다). 그 시험만 세 번 다시 돌려 모두 통과했다. 그 전: `20261126_200054` 68 통과(v4.9), `20261126_141011` 68 통과(v4.8) |
+| [tests/reports/unit/](../tests/reports/unit/) | fmt·clippy·전체 시험 실행 기록. 최종: `20261128_141946` 70 통과·0 실패(`answer_idle_ms` 기본값 null, 시험 2개 추가). 그 전: `20261126_220119` 68 통과·0 실패(ruvent v5.1: 착수 = 이벤트 id + 워커 uuid, apibond 코드 변경 없음). 그 전: `20261126_203952` 68 통과·0 실패(ruvent v5). 그 직전 `20261126_203519`는 `answer_limits`의 `a_client_that_falls_behind_the_backlog_is_cut_not_shortened` 1건이 실패했다(응답 머리 전에 연결이 끊김, 조각 버퍼 2의 타이밍 경합으로 본다). 그 시험만 세 번 다시 돌려 모두 통과했다. 그 전: `20261126_200054` 68 통과(v4.9), `20261126_141011` 68 통과(v4.8) |
 | [tests/reports/acceptance/](../tests/reports/acceptance/) | 실제 프로세스 인수. 최종: `20261126_223019` 7/7(ruvent v5.1). v5.1의 첫 두 실행 `20261126_220345`, `20261126_220715`는 2/7이었다. 정상 요청은 통과했지만 스트리밍이 약 2.5초 만에 빈 본문으로 끝났고(통과 때는 약 8초), 그 뒤 같은 스택의 요청이 모두 실패했다. 서버 2대 시나리오는 새 스택이라 통과했다. 같은 시각에 ruvent 변경을 stash한 fa50dc2(v5)로 다시 빌드해 돌린 `20261126_222418`은 7/7이었다. 변경을 되돌려 다시 빌드한 뒤의 실행은 다섯 번 모두 7/7이었다: `20261126_222924dbg2`(디버그 로그), `20261126_223019`, `20261126_223122`, `20261126_223154`, `20261126_223226`. 실패한 두 실행과 통과한 실행은 소스가 같고 바이너리 해시만 다르다. 같은 소스를 다시 빌드해도 해시가 바뀐다는 것을 확인했다(ruvent-server `e725e183…`에서 `103fe223…`로). 원인은 찾지 못했다. 간헐적인 결함이 남아 있을 수 있다. 그 전: `20261126_204140` 7/7(ruvent v5: 최소 서버). 이벤트 서버 정상 재시작의 관찰값은 결과 유실 20/20이다. 서버가 3178 ms에 다시 올라와 백엔드 지연 2500 ms보다 늦었고, 모든 실행이 서버가 내려가 있는 동안 끝났다. 같은 상황을 재현한 시험은 v4.9 커밋에서도 결과를 잃었다. 따라서 v5의 퇴행이 아니라 '결과는 발송이고, 재구독보다 먼저 끝난 결과는 잃는다'는 계약이 드러난 것이다. `20261126_200310`(v4.9) 실행은 2453 ms에 올라와 유실 0이었다. 그 전: `20261126_200310` 7/7(v4.9: 요청 = UUIDv7 채널, 워커는 타입 참여), `20261126_135521` 7/7(v4.8: 요청별 응답 채널, 재시작 판정은 재실행 0), `20261126_000713` 7/7(v4.7), `20261125_220238` 7/7(v4.6) |
 | [tests/reports/performance/](../tests/reports/performance/) | 원본 대비 측정 |
 | [tests/reports/live/](../tests/reports/live/) | 실서버 확인: 원본 설정으로 18180에 띄워 실제 상위 서버(qwen36-35b:dell · :tuf, embeddinggemma2:mp)를 호출. `tests/live/live_check.py`. 최종: `20261128_113627` 18/18 통과 |

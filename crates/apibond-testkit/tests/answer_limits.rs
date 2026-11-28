@@ -76,6 +76,17 @@ async fn the_answer_idle_limit_is_a_gap_not_a_total() {
     f.stack.wait_idle().await;
 }
 
+/// With the default configuration an answer whose head came and whose body
+/// then goes quiet is not cut: the 2026-11-28 PDFit OCR calls got their 200
+/// head and were cut at 300 s by the old default.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_quiet_answer_is_not_cut_by_default() {
+    let f = Fixture::new(json!({})).await;
+    let body = f.call(2, 1500, 16).await.bytes().await.expect("no idle limit by default: a 1.5 s quiet gap after the head is not cut");
+    assert_eq!(String::from_utf8_lossy(&body).matches("data: ").count(), 2);
+    f.stack.wait_idle().await;
+}
+
 /// A client that stops reading falls behind; past `fragment_backlog`
 /// fragments the gateway cuts the response with an error instead of holding
 /// the answer without bound.

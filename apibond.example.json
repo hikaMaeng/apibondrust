@@ -32,7 +32,7 @@
     "servers": ["127.0.0.1:7400"],
     "token_env": null,
     "call_deadline_ms": 600000,
-    "answer_idle_ms": 300000,
+    "answer_idle_ms": null,
     "run_limit_ms": 3600000,
     "inline_body_bytes": 8388608,
     "part_bytes": 4194304,

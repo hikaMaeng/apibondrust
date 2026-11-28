@@ -1,0 +1,57 @@
+apibondrust 검증 실행 기록: answer_idle_ms 기본값을 null로(원본처럼 추론 대기 기한 없음)
+commit base: 6156c48 + 작업 트리
+ruvent: 759e54f
+rustc 1.96.0 (ac68faa20 2026-05-25)
+
+## cargo fmt --all --check
+exit=0
+## cargo clippy --workspace --all-targets -- -D warnings
+exit=0
+## cargo test --workspace
+     Running unittests src\lib.rs (target\debug\deps\apibond_config-502806f6eaceb688.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\lib.rs (target\debug\deps\apibond_gateway-e8cc39a00cae386d.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\main.rs (target\debug\deps\apibond_gateway-4441fa63f0bcaf9e.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\main.rs (target\debug\deps\apibond_harness-e9f8c85505787538.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\lib.rs (target\debug\deps\apibond_native-3627f161654942a0.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running unittests src\lib.rs (target\debug\deps\apibond_testkit-9c6de1885a6af658.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\answer_limits.rs (target\debug\deps\answer_limits-7cea51f609d2dbbb.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.55s
+     Running tests\auth.rs (target\debug\deps\auth-3956fdc9e0de6604.exe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests\embeddings.rs (target\debug\deps\embeddings-5c0178eec8a0eb4e.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests\failures.rs (target\debug\deps\failures-9b697f4e963eea7c.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.13s
+     Running tests\json_body_idle.rs (target\debug\deps\json_body_idle-fd9e98b437c17ce5.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+     Running tests\maintenance.rs (target\debug\deps\maintenance-d3988c8562babd29.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+     Running tests\multi_server.rs (target\debug\deps\multi_server-929c301e26db5a23.exe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+     Running tests\native.rs (target\debug\deps\native-e6c19e5fefe6dc13.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.20s
+     Running tests\sessions.rs (target\debug\deps\sessions-7cab7433d326398b.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+     Running tests\state.rs (target\debug\deps\state-c57f75425dda92e8.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.35s
+     Running tests\streaming.rs (target\debug\deps\streaming-0cbb8deec8206b2d.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.99s
+     Running unittests src\lib.rs (target\debug\deps\apibond_wire-90894cc66f47d8a2.exe)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\lib.rs (target\debug\deps\apibond_worker-5369391b14759f38.exe)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.00s
+     Running unittests src\main.rs (target\debug\deps\apibond_worker-6c75cbdb7dfb6cfe.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+exit=0

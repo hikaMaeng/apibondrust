@@ -40,6 +40,21 @@ fn json_input_idle_configuration_defaults_null_and_zero() {
     assert_eq!(config.transport.json_body_idle_timeout_ms, None);
 }
 
+/// The original sets no inference deadline (`docs/usage.md`: "Do not set short
+/// inference deadlines for long prefill/non-streaming reasoning"), so the
+/// answer idle limit is off unless configured; zero is invalid.
+#[test]
+fn answer_idle_defaults_to_no_limit_and_zero_is_invalid() {
+    let mut value = example();
+    value["events"].as_object_mut().unwrap().remove("answer_idle_ms");
+    let config: Config = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(config.events.answer_idle_ms, None);
+    config.validate().unwrap();
+    value["events"]["answer_idle_ms"] = 0u64.into();
+    let config: Config = serde_json::from_value(value).unwrap();
+    assert!(config.validate().is_err());
+}
+
 #[test]
 fn secrets_come_from_the_given_environment() {
     let mut cfg: Config = serde_json::from_value(example()).unwrap();
