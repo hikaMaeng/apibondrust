@@ -4,7 +4,7 @@ use apibond_wire::Api;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, net::SocketAddr};
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub schema_version: u32,
@@ -26,14 +26,14 @@ pub struct Config {
     pub models: BTreeMap<String, ModelConfig>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "mode", rename_all = "lowercase", deny_unknown_fields)]
 pub enum InboundAuth {
     None,
     Keys { key_envs: Vec<String> },
 }
 
-#[derive(Clone, Default, Deserialize, Serialize)]
+#[derive(Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Runtime {
     pub worker_threads: Option<usize>,
@@ -45,7 +45,7 @@ impl Runtime {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Routing {
     pub session_ttl_secs: u64,
@@ -54,15 +54,25 @@ pub struct Routing {
     pub max_state_entries: usize,
     pub strict_file_ownership: bool,
     pub user_id_fallback: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub default_models: BTreeMap<Api, String>,
 }
 
 impl Default for Routing {
     fn default() -> Self {
-        Self { session_ttl_secs: 3600, state_ttl_secs: 86400, max_sessions_per_model: 10000, max_state_entries: 100000, strict_file_ownership: true, user_id_fallback: false }
+        Self {
+            session_ttl_secs: 3600,
+            state_ttl_secs: 86400,
+            max_sessions_per_model: 10000,
+            max_state_entries: 100000,
+            strict_file_ownership: true,
+            user_id_fallback: false,
+            default_models: BTreeMap::new(),
+        }
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
     pub max_open_requests: usize,
@@ -77,7 +87,7 @@ impl Default for Limits {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Transport {
     pub connect_timeout_ms: u64,
@@ -108,7 +118,7 @@ impl Default for Transport {
 }
 
 /// The event servers and how apibond fits its traffic into events.
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Events {
     /// Every event server (`host:port`). Both programs connect to all of them.
@@ -175,7 +185,7 @@ impl Default for Events {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BackendConfig {
     pub base_url: String,
@@ -200,7 +210,7 @@ fn cooldown() -> u64 {
     3000
 }
 
-#[derive(Clone, Default, Deserialize, Serialize)]
+#[derive(Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BackendAuth {
     #[serde(default)]
@@ -219,7 +229,7 @@ pub enum AuthScheme {
     XApiKey,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelConfig {
     #[serde(default)]
@@ -227,7 +237,7 @@ pub struct ModelConfig {
     pub backends: Vec<Binding>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
     pub backend: String,

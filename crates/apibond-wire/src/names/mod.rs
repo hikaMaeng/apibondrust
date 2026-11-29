@@ -19,6 +19,8 @@ pub const STATUS: u16 = 2;
 /// Claimable: one piece of a large request body (a chunk series), on the
 /// series' own channel.
 pub const PART: u16 = 3;
+/// Claimable: signed management request to reload the worker's configuration.
+pub const RELOAD: u16 = 4;
 
 /// Dispatch: the client of a request went away. Sent on the request's
 /// channel; the payload is empty.

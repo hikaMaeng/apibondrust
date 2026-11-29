@@ -34,7 +34,7 @@ impl Fixture {
 
     async fn assert_idle(&self) {
         self.stack.wait_idle().await;
-        assert_eq!(self.stack.worker.routing.backends[0].active.load(Ordering::Relaxed), 0);
+        assert_eq!(self.stack.worker.routing.snapshot().backends[0].active.load(Ordering::Relaxed), 0);
         assert_eq!(self.stack.gateway.buffer.available_permits(), self.stack.gateway.config.limits.buffered_json_budget_bytes);
     }
 }

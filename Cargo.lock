@@ -146,6 +146,7 @@ name = "apibond-wire"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "ring",
  "serde",
  "serde_json",
 ]

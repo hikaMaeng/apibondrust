@@ -3,22 +3,20 @@
 
 use apibond_config::Config;
 use serde_json::{Value, json};
-use std::collections::HashSet;
 
 pub fn models(config: &Config, anthropic: bool) -> Value {
     let data = config
-        .models
-        .iter()
-        .map(|(alias, m)| {
-            let apis = m.backends.iter().flat_map(|b| config.backends[&b.backend].apis.iter().copied()).collect::<HashSet<_>>();
+        .public_models()
+        .into_iter()
+        .map(|(alias, model)| {
             let mut value = if anthropic {
                 json!({"id":alias,"type":"model","display_name":alias,"created_at":"2026-11-11T00:00:00Z"})
             } else {
                 json!({"id":alias,"object":"model","created":0,"owned_by":"apibond"})
             };
-            let mut apis = apis.into_iter().map(|a| serde_json::to_value(a).expect("api serializes")).collect::<Vec<_>>();
+            let mut apis = model.apis.into_iter().map(|a| serde_json::to_value(a).expect("api serializes")).collect::<Vec<_>>();
             apis.sort_by_key(Value::to_string);
-            value["apibond"] = json!({"apis":apis,"raw_enabled":m.allow_raw,"raw_upstream_model":if m.allow_raw {Some(&m.backends[0].model)} else {None}});
+            value["apibond"] = json!({"apis":apis,"raw_enabled":model.raw_upstream_model.is_some(),"raw_upstream_model":model.raw_upstream_model});
             value
         })
         .collect::<Vec<_>>();

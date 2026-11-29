@@ -119,3 +119,62 @@ async fn no_eligible_backend_fails_at_once() {
     assert_eq!(error.status, 503);
     assert!(started.elapsed() < Duration::from_secs(1));
 }
+
+#[test]
+fn reload_keeps_in_flight_capacity_across_shrink_remove_and_readd() {
+    let mut config = config();
+    config.backends.get_mut("server-a").unwrap().capacity = 2;
+    let table = RoutingTable::new(config.clone(), &ProcessEnv).unwrap();
+    let old = table.snapshot();
+    let mut route = route("bonded-model", None);
+    route.explicit = Some("server-a");
+    let Selected::Ok(first) = old.select(&route) else { panic!("first call") };
+    let Selected::Ok(second) = old.select(&route) else { panic!("second call") };
+
+    let mut smaller = config.clone();
+    smaller.backends.get_mut("server-a").unwrap().capacity = 1;
+    table.apply(&serde_json::to_vec(&smaller).unwrap(), &ProcessEnv).unwrap();
+    assert_eq!(table.status()["backends"][0]["active"], 2);
+    assert!(matches!(table.snapshot().select(&route), Selected::Full));
+    drop(first);
+    assert!(matches!(table.snapshot().select(&route), Selected::Full));
+
+    let mut removed = smaller.clone();
+    removed.models.get_mut("bonded-model").unwrap().backends.retain(|binding| binding.backend != "server-a");
+    removed.backends.remove("server-a");
+    table.apply(&serde_json::to_vec(&removed).unwrap(), &ProcessEnv).unwrap();
+    table.apply(&serde_json::to_vec(&smaller).unwrap(), &ProcessEnv).unwrap();
+    assert_eq!(table.status()["backends"][0]["active"], 1);
+    assert!(matches!(table.snapshot().select(&route), Selected::Full));
+    drop(second);
+    assert!(matches!(table.snapshot().select(&route), Selected::Ok(_)));
+}
+
+#[test]
+fn owner_survives_reordering_but_a_retired_binding_stays_retired() {
+    let mut config = config();
+    let table = RoutingTable::new(config.clone(), &ProcessEnv).unwrap();
+    let old = table.snapshot();
+    old.remember([0; 32], "openai", "resp_before".into(), "bonded-model", 0);
+
+    config.backends.insert("first".into(), config.backends["server-a"].clone());
+    config.models.get_mut("bonded-model").unwrap().backends.push(apibond_config::Binding { backend: "first".into(), model: "new-model".into() });
+    table.apply(&serde_json::to_vec(&config).unwrap(), &ProcessEnv).unwrap();
+    let current = table.snapshot();
+    let mut route = route("bonded-model", None);
+    route.owners = vec![current.owner([0; 32], "openai", "resp_before").unwrap()];
+    let Selected::Ok(selected) = current.select(&route) else { panic!("owner should still route") };
+    assert_eq!(selected.backend.id, "server-a");
+    drop(selected);
+
+    let mut replaced = config.clone();
+    replaced.models.get_mut("bonded-model").unwrap().backends[0].model = "replacement".into();
+    table.apply(&serde_json::to_vec(&replaced).unwrap(), &ProcessEnv).unwrap();
+    old.remember([0; 32], "openai", "resp_late".into(), "bonded-model", 0);
+    table.apply(&serde_json::to_vec(&config).unwrap(), &ProcessEnv).unwrap();
+    let current = table.snapshot();
+    for id in ["resp_before", "resp_late"] {
+        route.owners = vec![current.owner([0; 32], "openai", id).unwrap()];
+        assert!(matches!(current.select(&route), Selected::Err(RouteError { status: 409, .. })));
+    }
+}

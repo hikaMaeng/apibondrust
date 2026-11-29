@@ -18,6 +18,7 @@ pub mod frame;
 pub mod names;
 pub mod outcome;
 pub mod part;
+pub mod reload;
 
 pub use api::Api;
 pub use call::{BodyRef, CallHead};

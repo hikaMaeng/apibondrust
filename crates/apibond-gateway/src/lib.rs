@@ -20,6 +20,7 @@
 //! | [`models`] | `GET /v1/models` |
 
 pub mod accept;
+mod admin;
 pub mod answer;
 pub mod auth;
 pub mod dispatch;
@@ -88,6 +89,14 @@ impl Gateway {
 
 pub fn router(gateway: Arc<Gateway>) -> Router {
     Router::new().fallback(handle).with_state(gateway)
+}
+
+pub fn router_with_admin(gateway: Arc<Gateway>, admin: Option<apibond_config::AdminConfig>) -> Router {
+    let api = router(gateway.clone());
+    match admin {
+        Some(config) => api.merge(self::admin::router(gateway, config)),
+        None => api,
+    }
 }
 
 async fn handle(State(gw): State<Arc<Gateway>>, request: Request) -> Response {

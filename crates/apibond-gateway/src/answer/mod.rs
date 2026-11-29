@@ -85,6 +85,13 @@ enum Next {
 }
 
 impl Answer {
+    pub(crate) async fn control_reply(&mut self) -> Option<Bytes> {
+        match self.next(None).await {
+            Next::Outcome(Outcome::Status(body)) => Some(body),
+            _ => None,
+        }
+    }
+
     async fn next(&mut self, limit: Option<Duration>) -> Next {
         let event = match limit {
             Some(limit) => match tokio::time::timeout(limit, self.events.recv()).await {

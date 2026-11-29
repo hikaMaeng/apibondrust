@@ -141,7 +141,7 @@ async fn default_no_header_timeout_and_family_conflict() {
     let res = f.post("/v1/chat/completions", json!({"model":"bonded-model","mode":"headers_late"})).header("x-session-id", "family").header("x-apibond-backend", "server-a").send().await.unwrap();
     assert_eq!(res.status(), 200);
     res.bytes().await.unwrap();
-    assert!(f.stack.worker.routing.backends[0].available());
+    assert!(f.stack.worker.routing.snapshot().backends[0].available());
     let res = f.post("/v1/messages", json!({"model":"bonded-model"})).header("x-session-id", "family").send().await.unwrap();
     assert_eq!(res.status(), 409);
     let res = f.client().get(format!("{}/v1/files", f.url())).send().await.unwrap();

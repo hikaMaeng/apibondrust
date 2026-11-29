@@ -34,6 +34,18 @@
 
 크기 값은 1..15 MiB여야 한다(이벤트 하나의 본문 상한 16 MiB, B13).
 
+### 실행 중 라우팅 설정 다시 읽기
+
+Apibond 로컬 운영 HTTP 포트는 `18180`이다. 추론과 관리 API를 같은 게이트웨이에서 받으며, 관리 API는 게이트웨이 호스트의 루프백 접속만 허용한다. 워커 한 대 구성에서 게이트웨이와 워커를 시작할 때 같은 `APIBOND_ADMIN_TOKEN`과 같은 JSON을 지정한다. JSON을 저장한 뒤 호출한다.
+
+```powershell
+curl.exe --fail-with-body -X POST -H "Authorization: Bearer $env:APIBOND_ADMIN_TOKEN" http://127.0.0.1:18180/admin/reload
+```
+
+`200` 응답은 적용한 파일의 `sha256`, 변경된 백엔드와 모델, 고정된 `call_slots`를 담는다. 같은 설정을 다시 읽으면 `changed: false`를 돌려준다. JSON 또는 설정 검증 오류는 `422`, 재시작이 필요한 변경은 `409 restart_required`로 답한다. 게이트웨이의 `GET /status`에서 적용 해시(`config.sha256`)와 백엔드 가용 상태를 확인한다. 되돌릴 때는 이전 JSON을 복원하고 같은 API를 호출한다.
+
+리로드 범위는 `backends`, 기존 공개 모델의 백엔드 매핑, `routing.default_models`다. 공개 모델 목록에 표시되는 별칭, API 계열, raw 설정을 바꾸려면 재시작이 필요하다. 백엔드별 용량은 바뀌지만 Ruvent 호출 슬롯은 시작 시 값으로 유지된다. `health_path`를 둔 신규 노드는 상태 확인을 통과한 뒤 배정에 참여한다. 이미 배정된 요청은 기존 백엔드에서 마친다.
+
 ## HTTP
 
 경로·헤더·오류 봉투는 원본 [api.md](https://github.com/hikaMaeng/apibond/blob/main/docs/api.md)와 같다. 더해진 것:

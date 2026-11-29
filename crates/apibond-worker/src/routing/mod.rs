@@ -16,9 +16,11 @@
 //! | reserved capacity | backend → active calls | worker | selection ~ the relay ends ([`BackendGuard`] drop) | `capacity` per backend | the guard |
 
 mod backend;
+mod reload;
 mod select;
 
 pub use backend::{Backend, BackendGuard};
+pub use reload::{ReloadError, ReloadResult, RoutingTable};
 pub use select::{Route, RouteError, Selected, Selection};
 
 use apibond_config::{Config, Env, Result, secret};
@@ -28,7 +30,10 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     num::NonZeroUsize,
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tokio::sync::Notify;
@@ -37,21 +42,27 @@ pub type Scope = [u8; 32];
 type SessionKey = (Scope, String);
 type HandleKey = (Scope, String, String);
 
+fn next_identity() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 pub struct Binding {
     pub backend: usize,
     pub model: String,
+    identity: u64,
 }
 
 pub struct Pool {
     pub alias: String,
     pub allow_raw: bool,
     pub bindings: Vec<Binding>,
-    sessions: Mutex<Sessions>,
+    sessions: Arc<Mutex<Sessions>>,
 }
 
 struct Sessions {
     entries: LruCache<SessionKey, Session>,
-    counts: HashMap<usize, usize>,
+    counts: HashMap<u64, usize>,
     cursor: usize,
 }
 
@@ -62,15 +73,19 @@ impl Sessions {
 
     fn remove(&mut self, key: &SessionKey) {
         if let Some(s) = self.entries.pop(key)
-            && let Some(n) = self.counts.get_mut(&s.backend)
+            && let std::collections::hash_map::Entry::Occupied(mut entry) = self.counts.entry(s.binding)
         {
-            *n = n.saturating_sub(1);
+            if *entry.get() == 1 {
+                entry.remove();
+            } else {
+                *entry.get_mut() -= 1;
+            }
         }
     }
 }
 
 struct Session {
-    backend: usize,
+    binding: u64,
     last: Instant,
     active: usize,
 }
@@ -78,7 +93,8 @@ struct Session {
 #[derive(Clone)]
 pub struct Owner {
     pub alias: String,
-    pub backend: usize,
+    backend: u64,
+    binding: u64,
     last: Instant,
     ambiguous: bool,
 }
@@ -87,7 +103,14 @@ pub struct Routing {
     pub config: Config,
     pub backends: Vec<Arc<Backend>>,
     pub pools: BTreeMap<String, Arc<Pool>>,
+    shared: Arc<Shared>,
+}
+
+type BackendLoads = HashMap<(String, String), Weak<AtomicUsize>>;
+
+struct Shared {
     states: Mutex<LruCache<HandleKey, Owner>>,
+    loads: Mutex<BackendLoads>,
     /// Woken when any backend gives capacity back.
     freed: Arc<Notify>,
 }
@@ -95,29 +118,69 @@ pub struct Routing {
 impl Routing {
     pub fn new(config: Config, env: &dyn Env) -> Result<Arc<Self>> {
         config.validate_with(env)?;
-        let freed = Arc::new(Notify::new());
+        Self::build(config, env, None)
+    }
+
+    fn build(config: Config, env: &dyn Env, previous: Option<&Self>) -> Result<Arc<Self>> {
+        let shared = previous.map_or_else(
+            || {
+                Arc::new(Shared {
+                    states: Mutex::new(LruCache::new(NonZeroUsize::new(config.routing.max_state_entries).expect("validated"))),
+                    loads: Mutex::new(HashMap::new()),
+                    freed: Arc::new(Notify::new()),
+                })
+            },
+            |old| old.shared.clone(),
+        );
         let mut backends = Vec::new();
         let mut indices = HashMap::new();
+        let old_backends: HashMap<_, _> = previous.into_iter().flat_map(|old| &old.backends).map(|backend| (backend.id.as_str(), backend)).collect();
+        let mut loads = shared.loads.lock();
+        loads.retain(|_, load| load.strong_count() > 0);
         for (id, b) in &config.backends {
             indices.insert(id.clone(), backends.len());
             let secret = b.auth.env.as_deref().map(|name| secret(env, name)).transpose()?;
-            backends.push(Arc::new(Backend::new(id.clone(), b.clone(), secret, freed.clone())));
+            let old = old_backends.get(id.as_str()).copied();
+            if let Some(old) = old.filter(|old| old.config == *b && old.secret == secret) {
+                backends.push(old.clone());
+                continue;
+            }
+            let load = loads.entry((id.clone(), b.base_url.trim_end_matches('/').to_owned())).or_default();
+            let active = load.upgrade().unwrap_or_else(|| {
+                let active = Arc::new(AtomicUsize::new(0));
+                *load = Arc::downgrade(&active);
+                active
+            });
+            backends.push(Arc::new(Backend::new(id.clone(), b.clone(), secret, shared.freed.clone(), active, old.map(Arc::as_ref))));
         }
+        drop(loads);
         let pools = config
             .models
             .iter()
             .map(|(alias, m)| {
-                let bindings = m.backends.iter().map(|b| Binding { backend: indices[&b.backend], model: b.model.clone() }).collect();
-                (alias.clone(), Arc::new(Pool { alias: alias.clone(), allow_raw: m.allow_raw, bindings, sessions: Mutex::new(Sessions::new(config.routing.max_sessions_per_model)) }))
+                let old_pool = previous.and_then(|old| old.pools.get(alias));
+                let bindings = m
+                    .backends
+                    .iter()
+                    .map(|b| {
+                        let backend = indices[&b.backend];
+                        let identity = previous
+                            .zip(old_pool)
+                            .and_then(|(old, pool)| pool.bindings.iter().find(|binding| binding.model == b.model && old.backends[binding.backend].identity == backends[backend].identity))
+                            .map_or_else(next_identity, |binding| binding.identity);
+                        Binding { backend, model: b.model.clone(), identity }
+                    })
+                    .collect();
+                let sessions = old_pool.map_or_else(|| Arc::new(Mutex::new(Sessions::new(config.routing.max_sessions_per_model))), |pool| pool.sessions.clone());
+                (alias.clone(), Arc::new(Pool { alias: alias.clone(), allow_raw: m.allow_raw, bindings, sessions }))
             })
             .collect();
-        let states = Mutex::new(LruCache::new(NonZeroUsize::new(config.routing.max_state_entries).expect("validated")));
-        Ok(Arc::new(Self { config, backends, pools, states, freed }))
+        Ok(Arc::new(Self { config, backends, pools, shared }))
     }
 
     /// Wakes the calls waiting for capacity (a backend became eligible again).
     pub fn capacity_changed(&self) {
-        self.freed.notify_waiters();
+        self.shared.freed.notify_waiters();
     }
 
     /// The sum of the backends' capacities: the worker's call window.
@@ -126,7 +189,7 @@ impl Routing {
     }
 
     pub fn owner(&self, scope: Scope, provider: &str, id: &str) -> Option<Owner> {
-        let mut states = self.states.lock();
+        let mut states = self.shared.states.lock();
         let key = (scope, provider.to_string(), id.to_string());
         let entry = states.get_mut(&key)?;
         if entry.last.elapsed() > Duration::from_secs(self.config.routing.state_ttl_secs) {
@@ -134,28 +197,34 @@ impl Routing {
             return None;
         }
         entry.last = Instant::now();
-        if entry.ambiguous {
+        if entry.ambiguous && self.owner_index(entry).is_some() {
             return None;
         }
         Some(entry.clone())
     }
 
+    pub(crate) fn owner_index(&self, owner: &Owner) -> Option<usize> {
+        self.pools.get(&owner.alias)?.bindings.iter().find(|binding| binding.identity == owner.binding).map(|binding| binding.backend)
+    }
+
     pub fn remember(&self, scope: Scope, provider: &str, id: String, alias: &str, backend: usize) {
-        let mut states = self.states.lock();
+        let binding = self.pools[alias].bindings.iter().find(|binding| binding.backend == backend).expect("selected backend belongs to the pool").identity;
+        let backend = self.backends[backend].identity;
+        let mut states = self.shared.states.lock();
         let key = (scope, provider.to_string(), id);
         if let Some(existing) = states.get_mut(&key) {
-            existing.ambiguous |= existing.backend != backend;
+            existing.ambiguous |= existing.backend != backend || (existing.alias == alias && existing.binding != binding);
             existing.last = Instant::now();
             return;
         }
-        states.put(key, Owner { alias: alias.to_string(), backend, last: Instant::now(), ambiguous: false });
+        states.put(key, Owner { alias: alias.to_string(), backend, binding, last: Instant::now(), ambiguous: false });
     }
 
     pub fn status(&self) -> Value {
         json!({
             "backends": self.backends.iter().map(|b| json!({"id": b.id, "available": b.available(), "active": b.active.load(Ordering::Relaxed), "queued": b.queue.load(Ordering::Relaxed), "capacity": b.config.capacity})).collect::<Vec<_>>(),
             "models": self.pools.iter().map(|(id, p)| (id, p.sessions.lock().entries.len())).collect::<BTreeMap<_, _>>(),
-            "state_entries": self.states.lock().len(),
+            "state_entries": self.shared.states.lock().len(),
         })
     }
 
@@ -170,7 +239,7 @@ impl Routing {
             }
         }
         let state_ttl = Duration::from_secs(self.config.routing.state_ttl_secs);
-        let mut states = self.states.lock();
+        let mut states = self.shared.states.lock();
         while states.peek_lru().is_some_and(|(_, s)| s.last.elapsed() >= state_ttl) {
             states.pop_lru();
         }

@@ -4,9 +4,10 @@
 //! run against this; the acceptance harness runs the real programs instead.
 
 use crate::serve::{Server, serve};
-use apibond_config::Config;
+use apibond_config::{AdminConfig, Config};
 use apibond_gateway::Gateway;
 use apibond_worker::ApibondWorker;
+use apibond_worker::routing::RoutingTable;
 use ruvent::{Engine, EngineConfig};
 use ruvent_client::link::Local;
 use ruvent_client::servers::Servers;
@@ -43,7 +44,15 @@ pub fn client() -> reqwest::Client {
 
 impl Stack {
     /// `servers` engines, a worker and a gateway over them.
-    pub async fn start(mut config: Config, env: HashMap<String, String>, servers: usize) -> Stack {
+    pub async fn start(config: Config, env: HashMap<String, String>, servers: usize) -> Stack {
+        Self::start_inner(config, env, servers, None).await
+    }
+
+    pub async fn start_with_admin(config: Config, env: HashMap<String, String>, servers: usize, path: PathBuf) -> Stack {
+        Self::start_inner(config, env, servers, Some(path)).await
+    }
+
+    async fn start_inner(mut config: Config, env: HashMap<String, String>, servers: usize, admin_path: Option<PathBuf>) -> Stack {
         config.events.parts_dir = scratch("parts").to_string_lossy().into_owned();
         let local = Arc::new(Local::new());
         let mut engines = Vec::new();
@@ -55,9 +64,12 @@ impl Stack {
             names.push(format!("s{index}"));
         }
         let list = Servers::new(&names);
-        let worker = ApibondWorker::start(config.clone(), &env, local.clone(), &list, "").expect("worker starts");
+        let admin = |path| AdminConfig::from_env(path, &env).expect("valid admin token");
+        let worker_admin = admin_path.clone().and_then(admin);
+        let routing = Arc::new(RoutingTable::new(config.clone(), &env).expect("valid config"));
+        let worker = ApibondWorker::start_with_routing(routing, local.clone(), &list, "", worker_admin).expect("worker starts");
         let gateway = Gateway::start(config, &env, local.clone(), &list, "").expect("gateway starts");
-        let proxy = serve(apibond_gateway::router(gateway.clone())).await;
+        let proxy = serve(apibond_gateway::router_with_admin(gateway.clone(), admin_path.and_then(admin))).await;
         let bearer = match &gateway.config.inbound_auth {
             apibond_config::InboundAuth::Keys { key_envs } => key_envs.first().and_then(|name| env.get(name)).map(|key| format!("Bearer {key}")),
             apibond_config::InboundAuth::None => None,
@@ -108,7 +120,9 @@ impl Stack {
     pub async fn wait_idle(&self) {
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
-                if self.worker.routing.backends.iter().all(|b| b.active.load(Ordering::Relaxed) == 0) && self.gateway.requests.available_permits() == self.gateway.config.limits.max_open_requests {
+                if self.worker.routing.snapshot().backends.iter().all(|b| b.active.load(Ordering::Relaxed) == 0)
+                    && self.gateway.requests.available_permits() == self.gateway.config.limits.max_open_requests
+                {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;

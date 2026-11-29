@@ -154,6 +154,11 @@ impl Config {
     }
 
     fn validate_models(&self) -> Result<()> {
+        for (&api, alias) in &self.routing.default_models {
+            if !self.models.get(alias).is_some_and(|model| model.backends.iter().any(|binding| self.backends.get(&binding.backend).is_some_and(|backend| backend.apis.contains(&api)))) {
+                return Err(format!("routing default model {alias} does not serve {api:?}"));
+            }
+        }
         for (alias, m) in &self.models {
             valid_id(alias)?;
             if m.backends.is_empty() {

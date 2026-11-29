@@ -10,14 +10,15 @@ use tokio::sync::Notify;
 
 pub struct Backend {
     pub id: String,
+    pub(super) identity: u64,
     pub config: BackendConfig,
     /// Calls relayed to it right now (reserved capacity).
-    pub active: AtomicUsize,
+    pub active: Arc<AtomicUsize>,
     /// The queue depth its `queue_path` reported last (0 without one).
-    pub queue: AtomicUsize,
+    pub queue: Arc<AtomicUsize>,
     /// Its `health_path` answered success last (true without one).
-    pub ready: AtomicBool,
-    cooldown: Mutex<Option<Instant>>,
+    pub ready: Arc<AtomicBool>,
+    cooldown: Arc<Mutex<Option<Instant>>>,
     pub secret: Option<String>,
     pub headers: HeaderMap,
     /// Woken whenever capacity is given back (a waiting call tries again).
@@ -25,12 +26,20 @@ pub struct Backend {
 }
 
 impl Backend {
-    pub(crate) fn new(id: String, config: BackendConfig, secret: Option<String>, freed: Arc<Notify>) -> Self {
+    pub(super) fn new(id: String, config: BackendConfig, secret: Option<String>, freed: Arc<Notify>, active: Arc<AtomicUsize>, previous: Option<&Backend>) -> Self {
         let mut headers = HeaderMap::new();
         for (k, v) in &config.headers {
             headers.insert(HeaderName::from_bytes(k.as_bytes()).expect("validated header name"), HeaderValue::from_str(v).expect("validated header value"));
         }
-        Backend { id, active: AtomicUsize::new(0), queue: AtomicUsize::new(0), ready: AtomicBool::new(config.health_path.is_none()), cooldown: Mutex::new(None), secret, headers, freed, config }
+        let same_target = previous.filter(|old| {
+            old.config.base_url.trim_end_matches('/') == config.base_url.trim_end_matches('/') && old.config.auth.scheme == config.auth.scheme && old.secret == secret && old.headers == headers
+        });
+        let same_probe = same_target.filter(|old| old.config.apis.first() == config.apis.first());
+        let queue = same_probe.filter(|old| old.config.queue_path == config.queue_path).map_or_else(|| Arc::new(AtomicUsize::new(0)), |old| old.queue.clone());
+        let ready = same_probe.filter(|old| old.config.health_path == config.health_path).map_or_else(|| Arc::new(AtomicBool::new(config.health_path.is_none())), |old| old.ready.clone());
+        let cooldown = same_target.map_or_else(|| Arc::new(Mutex::new(None)), |old| old.cooldown.clone());
+        let identity = same_target.map_or_else(super::next_identity, |old| old.identity);
+        Backend { id, identity, config, active, queue, ready, cooldown, secret, headers, freed }
     }
 
     pub fn available(&self) -> bool {

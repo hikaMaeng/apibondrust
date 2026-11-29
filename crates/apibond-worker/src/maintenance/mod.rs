@@ -7,7 +7,7 @@
 //! no timer at all: idle sessions and owners are dropped lazily on use and
 //! by the LRU bounds ([`Routing::sweep`] also runs here when the loop exists).
 
-use crate::routing::Routing;
+use crate::routing::{Routing, RoutingTable};
 use axum::http::HeaderMap;
 use serde_json::Value;
 use std::sync::Arc;
@@ -15,22 +15,29 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::task::JoinHandle;
 
-/// Starts the probe loop if any backend has a probe path.
-pub fn spawn(routing: &Arc<Routing>, client: reqwest::Client) -> Option<JoinHandle<()>> {
-    if !routing.backends.iter().any(|b| b.config.health_path.is_some() || b.config.queue_path.is_some()) {
-        return None;
-    }
-    let weak = Arc::downgrade(routing);
-    let interval = routing.config.transport.health_interval_ms;
-    Some(tokio::spawn(async move {
+/// Waits for a configuration change when none of the backends have probes.
+pub fn spawn(table: &Arc<RoutingTable>, client: reqwest::Client) -> JoinHandle<()> {
+    let weak = Arc::downgrade(table);
+    let mut changes = table.changes();
+    tokio::spawn(async move {
         loop {
-            let Some(routing) = weak.upgrade() else { break };
-            probe_all(&routing, &client).await;
-            routing.sweep();
-            drop(routing);
-            tokio::time::sleep(Duration::from_millis(interval)).await;
+            let Some(table) = weak.upgrade() else { break };
+            let routing = table.snapshot();
+            drop(table);
+            if routing.backends.iter().any(|b| b.config.health_path.is_some() || b.config.queue_path.is_some()) {
+                tokio::select! {
+                    result = changes.changed() => if result.is_err() { break },
+                    () = async {
+                        probe_all(&routing, &client).await;
+                        routing.sweep();
+                        tokio::time::sleep(Duration::from_millis(routing.config.transport.health_interval_ms)).await;
+                    } => {}
+                }
+            } else if changes.changed().await.is_err() {
+                break;
+            }
         }
-    }))
+    })
 }
 
 async fn probe_all(routing: &Routing, client: &reqwest::Client) {

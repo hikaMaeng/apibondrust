@@ -15,7 +15,7 @@ mod response;
 
 use crate::cancel::{CancelBook, Registration};
 use crate::parts::PartStore;
-use crate::routing::{Route, RouteError, Routing, Scope};
+use crate::routing::{Route, RouteError, Routing, RoutingTable, Scope, Selection};
 use apibond_config::{Events, valid_id};
 use apibond_wire::names::OUTCOME;
 use apibond_wire::{BodyRef, CallHead, Headers, Outcome};
@@ -29,7 +29,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub struct Relay {
-    pub routing: Arc<Routing>,
+    pub routing: Arc<RoutingTable>,
     pub client: reqwest::Client,
     pub parts: Arc<PartStore>,
     pub cancels: Arc<CancelBook>,
@@ -91,41 +91,10 @@ impl Relay {
         let deadline = started + Duration::from_millis(head.deadline_ms);
         let scope = parse_scope(&head.scope)?;
         let provider = head.api.provider();
-        let routing = &self.routing;
-        let mut owners = Vec::new();
-        let mut unknown = false;
-        if let Some(id) = &head.previous {
-            match routing.owner(scope, provider, id) {
-                Some(owner) => owners.push(owner),
-                None => unknown = true,
-            }
-        }
-        for id in &head.files {
-            match routing.owner(scope, provider, id) {
-                Some(owner) => owners.push(owner),
-                None if routing.config.routing.strict_file_ownership => unknown = true,
-                None => {}
-            }
-        }
-        if let Some(id) = &head.resource {
-            valid_id(id).map_err(|e| RouteError::new(400, e))?;
-            match routing.owner(scope, provider, id) {
-                Some(owner) => owners.push(owner),
-                None => unknown = true,
-            }
-        }
-        let alias = head
-            .alias
-            .clone()
-            .or_else(|| owners.first().map(|o| o.alias.clone()))
-            .ok_or_else(|| RouteError::new(400, "supply a public model (x-apibond-model for files and unknown resource URLs)"))?;
-        let pool = routing.pools.get(&alias).ok_or_else(|| RouteError::new(404, "unknown public model"))?;
-        if head.raw && !pool.allow_raw {
-            return Err(RouteError::new(400, "raw mode is not enabled for this model"));
-        }
-        let route = Route { alias: &alias, api: head.api, scope, session: head.session.as_deref(), explicit: head.explicit.as_deref(), owners, needs_pin: unknown || head.untracked_state };
-        let selection = tokio::select! {
-            selected = routing.select_wait(&route, deadline) => selected?,
+        let (routing, alias, selection) = tokio::select! {
+            selected = self.routing.select_wait(deadline, |routing| {
+                Ok(select(routing, head, scope)?.map(|(alias, selection)| (routing.clone(), alias, selection)))
+            }) => selected?,
             _ = registration.wake.notified() => return Ok(Outcome::Abort { fragments: 0, message: "cancelled by the client".into() }),
         };
         let source = match &head.body {
@@ -178,7 +147,7 @@ impl Relay {
         let relayed = Relayed {
             cx,
             channel: cx.channel(),
-            routing,
+            routing: &routing,
             selection: &selection,
             scope,
             provider,
@@ -191,6 +160,44 @@ impl Relay {
         };
         Ok(relayed.relay(upstream).await)
     }
+}
+
+fn select(routing: &Routing, head: &CallHead, scope: Scope) -> Result<Option<(String, Selection)>, RouteError> {
+    let provider = head.api.provider();
+    let mut owners = Vec::new();
+    let mut unknown = false;
+    if let Some(id) = &head.previous {
+        match routing.owner(scope, provider, id) {
+            Some(owner) => owners.push(owner),
+            None => unknown = true,
+        }
+    }
+    for id in &head.files {
+        match routing.owner(scope, provider, id) {
+            Some(owner) => owners.push(owner),
+            None if routing.config.routing.strict_file_ownership => unknown = true,
+            None => {}
+        }
+    }
+    if let Some(id) = &head.resource {
+        valid_id(id).map_err(|e| RouteError::new(400, e))?;
+        match routing.owner(scope, provider, id) {
+            Some(owner) => owners.push(owner),
+            None => unknown = true,
+        }
+    }
+    let alias = head
+        .alias
+        .clone()
+        .or_else(|| owners.first().map(|o| o.alias.clone()))
+        .or_else(|| routing.config.routing.default_models.get(&head.api).cloned())
+        .ok_or_else(|| RouteError::new(400, "supply a public model (x-apibond-model for files and unknown resource URLs)"))?;
+    let pool = routing.pools.get(&alias).ok_or_else(|| RouteError::new(404, "unknown public model"))?;
+    if head.raw && !pool.allow_raw {
+        return Err(RouteError::new(400, "raw mode is not enabled for this model"));
+    }
+    let route = Route { alias: &alias, api: head.api, scope, session: head.session.as_deref(), explicit: head.explicit.as_deref(), owners, needs_pin: unknown || head.untracked_state };
+    Ok(routing.try_select(&route)?.map(|selection| (alias, selection)))
 }
 
 fn parse_scope(hex: &str) -> Result<Scope, RouteError> {

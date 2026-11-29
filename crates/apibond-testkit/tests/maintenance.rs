@@ -21,7 +21,7 @@ async fn failed_reassignment_preserves_affinity_when_the_owner_recovers() {
         c.transport.health_interval_ms = 10;
     })
     .await;
-    let routing = f.stack.worker.routing.clone();
+    let routing = f.stack.worker.routing.snapshot();
     wait_for(|| routing.backends[0].available()).await;
     for session in ["stable", "warm-a-1", "warm-a-2", "warm-a-3"] {
         let response = f.post("/v1/chat/completions", json!({"model":"bonded-model"})).header("x-session-id", session).header("x-apibond-backend", "server-a").send().await.unwrap();
@@ -63,7 +63,7 @@ async fn successful_reassignment_updates_affinity_and_session_counts() {
         c.transport.health_interval_ms = 10;
     })
     .await;
-    let routing = f.stack.worker.routing.clone();
+    let routing = f.stack.worker.routing.snapshot();
     wait_for(|| routing.backends[0].available()).await;
     let first = f.post("/v1/chat/completions", json!({"model":"bonded-model"})).header("x-session-id", "stable").header("x-apibond-backend", "server-a").send().await.unwrap();
     first.bytes().await.unwrap();
@@ -103,7 +103,7 @@ async fn maintenance_discards_failed_and_invalid_queue_samples() {
         c.transport.health_timeout_ms = 40;
     })
     .await;
-    let routing = f.stack.worker.routing.clone();
+    let routing = f.stack.worker.routing.snapshot();
     for mode in 1..=5 {
         f.a.queue_mode.store(0, Ordering::Relaxed);
         wait_for(|| routing.backends[0].queue.load(Ordering::Relaxed) == 40).await;

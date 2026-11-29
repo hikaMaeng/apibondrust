@@ -139,5 +139,5 @@ async fn the_global_request_limit_answers_503_before_any_event() {
     let rejected = f.post("/v1/chat/completions", json!({"model":"bonded-model"})).send().await.unwrap();
     assert_eq!(rejected.status(), 503);
     assert_eq!(held.await.unwrap().unwrap().status(), 200);
-    assert_eq!(f.stack.worker.routing.backends.iter().map(|b| b.active.load(Ordering::Relaxed)).sum::<usize>(), 0);
+    assert_eq!(f.stack.worker.routing.snapshot().backends.iter().map(|b| b.active.load(Ordering::Relaxed)).sum::<usize>(), 0);
 }

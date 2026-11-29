@@ -2,6 +2,7 @@
 
 use axum::Router;
 use axum::serve::ListenerExt;
+use std::net::SocketAddr;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
@@ -28,7 +29,7 @@ pub fn serve_on(listener: TcpListener, router: Router) -> Server {
             listener.tap_io(|s| {
                 let _ = s.set_nodelay(true);
             }),
-            router,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
         )
         .await;
     });

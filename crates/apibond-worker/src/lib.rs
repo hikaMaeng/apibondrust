@@ -16,6 +16,7 @@
 //! | [`maintenance`] | the optional backend health and queue probes |
 //! | [`service`] | the three services (by type) and their windows |
 
+mod admin;
 pub mod cancel;
 pub mod maintenance;
 pub mod parts;
@@ -23,11 +24,11 @@ pub mod relay;
 pub mod routing;
 pub mod service;
 
-use apibond_config::{Config, Env};
+use apibond_config::{AdminConfig, Config, Env};
 use cancel::CancelBook;
 use parts::PartStore;
 use relay::Relay;
-use routing::Routing;
+use routing::RoutingTable;
 use ruvent_client::link::Connector;
 use ruvent_client::servers::ServerList;
 use ruvent_client::worker::{Worker, WorkerConfig, WorkerStats};
@@ -38,18 +39,16 @@ use tokio::task::JoinHandle;
 /// A running worker. Dropping it without [`ApibondWorker::shutdown`] is a crash.
 pub struct ApibondWorker {
     worker: Option<Worker>,
-    pub routing: Arc<Routing>,
+    pub routing: Arc<RoutingTable>,
     pub relay: Arc<Relay>,
     cancels: JoinHandle<()>,
-    maintenance: Option<JoinHandle<()>>,
+    maintenance: JoinHandle<()>,
 }
 
 impl Drop for ApibondWorker {
     fn drop(&mut self) {
         self.cancels.abort();
-        if let Some(task) = &self.maintenance {
-            task.abort();
-        }
+        self.maintenance.abort();
     }
 }
 
@@ -69,21 +68,26 @@ pub fn http_client(config: &Config) -> Result<reqwest::Client, String> {
 impl ApibondWorker {
     /// Starts connecting to every event server of `servers`. Returns at once.
     pub fn start(config: Config, env: &dyn Env, connector: Arc<dyn Connector>, servers: &dyn ServerList, credential: impl Into<String>) -> Result<Self, String> {
+        Self::start_with_routing(Arc::new(RoutingTable::new(config, env)?), connector, servers, credential, None)
+    }
+
+    pub fn start_with_routing(routing: Arc<RoutingTable>, connector: Arc<dyn Connector>, servers: &dyn ServerList, credential: impl Into<String>, admin: Option<AdminConfig>) -> Result<Self, String> {
+        let startup = routing.snapshot();
+        let config = &startup.config;
         let credential = credential.into();
-        let client = http_client(&config)?;
-        let routing = Routing::new(config.clone(), env)?;
+        let client = http_client(config)?;
         let events = config.events.clone();
         let parts = Arc::new(PartStore::new(&events.parts_dir, Duration::from_secs(events.series_keep_secs)));
         let (cancels, cancel_task) = CancelBook::watch(connector.clone(), servers, credential.clone());
-        let slots = events.slots.unwrap_or_else(|| u32::try_from(routing.capacity()).unwrap_or(u32::MAX));
+        let slots = routing.call_slots;
         let relay = Arc::new(Relay { routing: routing.clone(), client: client.clone(), parts: parts.clone(), cancels, events: events.clone(), per_server: Default::default() });
         let worker_config = WorkerConfig { credential, shutdown_grace: Duration::from_secs(config.transport.shutdown_timeout_secs), ..WorkerConfig::default() };
-        let worker = Worker::builder(connector, servers)
-            .service(service::calls(&relay, slots))
-            .service(service::status(&relay))
-            .service(service::parts(&parts, events.part_slots))
-            .config(worker_config)
-            .start();
+        let worker =
+            Worker::builder(connector, servers).service(service::calls(&relay, slots)).service(service::status(&relay)).service(service::parts(&parts, events.part_slots)).config(worker_config);
+        let worker = match admin {
+            Some(config) => worker.service(admin::service(config, routing.clone())).start(),
+            None => worker.start(),
+        };
         let maintenance = maintenance::spawn(&routing, client);
         Ok(ApibondWorker { worker: Some(worker), routing, relay, cancels: cancel_task, maintenance })
     }

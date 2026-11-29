@@ -23,17 +23,52 @@ pub use validate::{reserved_header, valid_id};
 
 pub type Result<T> = std::result::Result<T, String>;
 
+pub struct AdminConfig {
+    pub path: std::path::PathBuf,
+    pub key: apibond_wire::reload::ReloadKey,
+}
+
+impl AdminConfig {
+    pub fn from_env(path: std::path::PathBuf, env: &dyn Env) -> Result<Option<Self>> {
+        env.get("APIBOND_ADMIN_TOKEN").map(|token| Ok(Self { path, key: apibond_wire::reload::ReloadKey::new(&token)? })).transpose()
+    }
+}
+
+#[derive(PartialEq, Eq)]
+pub struct PublicModel<'a> {
+    pub apis: Vec<Api>,
+    pub raw_upstream_model: Option<&'a str>,
+}
+
 impl Config {
     /// Reads, parses and validates against the process environment.
     pub fn load(path: &std::path::Path) -> Result<Self> {
         let bytes = std::fs::read(path).map_err(|e| format!("read config: {e}"))?;
-        let config: Self = serde_json::from_slice(&bytes).map_err(|e| format!("invalid config: {e}"))?;
-        config.validate()?;
+        Self::parse(&bytes, &ProcessEnv)
+    }
+
+    pub fn parse(bytes: &[u8], env: &dyn Env) -> Result<Self> {
+        let config: Self = serde_json::from_slice(bytes).map_err(|e| format!("invalid config: {e}"))?;
+        config.validate_with(env)?;
         Ok(config)
     }
 
     pub fn validate(&self) -> Result<()> {
         self.validate_with(&ProcessEnv)
+    }
+
+    /// The model metadata served by the gateway from its startup settings.
+    pub fn public_models(&self) -> std::collections::BTreeMap<&str, PublicModel<'_>> {
+        self.models
+            .iter()
+            .map(|(alias, model)| {
+                let mut apis: Vec<_> = model.backends.iter().flat_map(|binding| self.backends[&binding.backend].apis.iter().copied()).collect();
+                apis.sort_unstable();
+                apis.dedup();
+                let raw_upstream_model = model.allow_raw.then(|| model.backends[0].model.as_str());
+                (alias.as_str(), PublicModel { apis, raw_upstream_model })
+            })
+            .collect()
     }
 }
 

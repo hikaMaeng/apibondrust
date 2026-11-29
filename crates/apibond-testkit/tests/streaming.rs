@@ -26,7 +26,7 @@ async fn streaming_holds_capacity_and_cancels() {
     let mut body = response.bytes_stream();
     assert!(body.next().await.unwrap().unwrap().starts_with(b"dat"));
     assert!(start.elapsed() < Duration::from_millis(250));
-    let held = f.stack.worker.routing.backends.iter().find(|b| b.id == backend).unwrap().clone();
+    let held = f.stack.worker.routing.snapshot().backends.iter().find(|b| b.id == backend).unwrap().clone();
     assert_eq!(held.active.load(Ordering::Relaxed), 1);
     let waiting = {
         let request = f.post("/v1/chat/completions", json!({"model":"bonded-model"})).header("x-session-id", "s");
@@ -66,7 +66,7 @@ async fn a_client_disconnect_cancels_the_relay() {
     let response = f.post("/v1/chat/completions", json!({"model":"bonded-model","stream":true,"mode":"hold"})).send().await.unwrap();
     let mut body = response.bytes_stream();
     body.next().await.unwrap().unwrap();
-    let busy = || f.stack.worker.routing.backends.iter().map(|b| b.active.load(Ordering::Relaxed)).sum::<usize>();
+    let busy = || f.stack.worker.routing.snapshot().backends.iter().map(|b| b.active.load(Ordering::Relaxed)).sum::<usize>();
     assert_eq!(busy(), 1);
     drop(body);
     wait_for(|| busy() == 0).await;
