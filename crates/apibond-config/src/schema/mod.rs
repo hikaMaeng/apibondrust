@@ -242,6 +242,8 @@ pub struct ModelConfig {
 pub struct Binding {
     pub backend: String,
     pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Vec<apibond_wire::Capability>>,
 }
 
 fn unique_map<'de, D, T>(d: D) -> std::result::Result<BTreeMap<String, T>, D::Error>

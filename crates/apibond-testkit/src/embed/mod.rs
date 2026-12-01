@@ -6,6 +6,7 @@ use axum::{
     extract::{Request, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
+    routing::post,
 };
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -20,7 +21,7 @@ pub struct Call {
 pub type Calls = Arc<Mutex<Vec<Call>>>;
 
 pub fn router(calls: Calls) -> Router {
-    Router::new().fallback(upstream).with_state(calls)
+    Router::new().route("/v1/embeddings", post(upstream)).with_state(calls)
 }
 
 async fn upstream(State(calls): State<Calls>, request: Request) -> Response {

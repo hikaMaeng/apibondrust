@@ -23,7 +23,7 @@ pub use backend::{Backend, BackendGuard};
 pub use reload::{ReloadError, ReloadResult, RoutingTable};
 pub use select::{Route, RouteError, Selected, Selection};
 
-use apibond_config::{Config, Env, Result, secret};
+use apibond_config::{Api, Capability, Config, Env, Result, secret};
 use lru::LruCache;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -50,6 +50,7 @@ fn next_identity() -> u64 {
 pub struct Binding {
     pub backend: usize,
     pub model: String,
+    pub capabilities: Option<Vec<Capability>>,
     identity: u64,
 }
 
@@ -168,7 +169,7 @@ impl Routing {
                             .zip(old_pool)
                             .and_then(|(old, pool)| pool.bindings.iter().find(|binding| binding.model == b.model && old.backends[binding.backend].identity == backends[backend].identity))
                             .map_or_else(next_identity, |binding| binding.identity);
-                        Binding { backend, model: b.model.clone(), identity }
+                        Binding { backend, model: b.model.clone(), capabilities: b.capabilities.clone(), identity }
                     })
                     .collect();
                 let sessions = old_pool.map_or_else(|| Arc::new(Mutex::new(Sessions::new(config.routing.max_sessions_per_model))), |pool| pool.sessions.clone());
@@ -186,6 +187,33 @@ impl Routing {
     /// The sum of the backends' capacities: the worker's call window.
     pub fn capacity(&self) -> usize {
         self.backends.iter().map(|b| b.config.capacity).sum()
+    }
+
+    pub fn default_alias(&self, api: Api, scope: Scope, session: Option<&str>, backend: Option<&str>, capabilities: &[Capability]) -> Option<&str> {
+        let supported = |pool: &Pool| {
+            pool.bindings.iter().any(|binding| {
+                let candidate = &self.backends[binding.backend];
+                candidate.config.apis.contains(&api)
+                    && backend.is_none_or(|id| candidate.id == id)
+                    && binding.capabilities.as_ref().is_none_or(|supported| capabilities.iter().all(|capability| supported.contains(capability)))
+            })
+        };
+        if let Some(session) = session {
+            let key = (scope, session.to_string());
+            if let Some(pool) = self.pools.values().find(|pool| supported(pool) && pool.sessions.lock().entries.contains(&key)) {
+                return Some(&pool.alias);
+            }
+        }
+        if let Some(alias) = self.config.routing.default_models.get(&api)
+            && self.pools.get(alias).is_some_and(|pool| supported(pool))
+        {
+            return Some(alias);
+        }
+        self.pools.values().find(|pool| supported(pool)).map(|pool| pool.alias.as_str())
+    }
+
+    pub fn single_backend(&self, api: Api) -> bool {
+        self.backends.iter().filter(|backend| backend.config.apis.contains(&api)).take(2).count() == 1
     }
 
     pub fn owner(&self, scope: Scope, provider: &str, id: &str) -> Option<Owner> {

@@ -12,15 +12,17 @@ use crate::answer::{self, CancelGuard, Extra};
 use crate::auth;
 use crate::endpoint::{endpoint, resource_id};
 use crate::errors::{ApiError, failure};
+use crate::mcp::{ManagedRequest, Protocol};
 use crate::session::{self, header};
-use apibond_config::Api;
+use apibond_config::{Api, Capability};
 use apibond_native::headers::clean_headers;
 use apibond_native::inspect::{self, Metadata};
+use apibond_native::multipart;
 use apibond_wire::names::{CALL, STATUS};
 use apibond_wire::{BodyRef, CallHead, Headers};
 use axum::extract::Request;
 use axum::http::{HeaderMap, Method};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use bytes::Bytes;
 use ruvent::Envelope;
 use std::sync::Arc;
@@ -38,11 +40,19 @@ fn wire_headers(headers: &HeaderMap) -> Headers {
 }
 
 pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, ApiError> {
+    dispatch_inner(gw, request, true).await
+}
+
+pub(crate) async fn mcp_round(gw: Arc<Gateway>, request: Request) -> Result<Response, ApiError> {
+    Box::pin(dispatch_inner(gw, request, false)).await
+}
+
+async fn dispatch_inner(gw: Arc<Gateway>, request: Request, incoming: bool) -> Result<Response, ApiError> {
     let scope = gw.keys.authenticate(request.headers())?;
     let path = request.uri().path().to_string();
     let method = request.method().clone();
-    if path == "/v1/models" && method == Method::GET {
-        return Ok(axum::Json(crate::models::models(&gw.config, request.headers().contains_key("anthropic-version"))).into_response());
+    if method == Method::GET && (path == "/v1/models" || path.starts_with("/v1/models/")) {
+        return crate::models::response(&gw.config, request.uri(), request.headers());
     }
     if path == "/status" && method == Method::GET {
         let permit = gw.requests.clone().try_acquire_owned().map_err(|_| failure(503, "global request limit reached"))?;
@@ -53,7 +63,7 @@ pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, Ap
         return answer::answer(answer, guard, permit, Extra { issued_session: None }, answer::Limits::of(&gw.config.events)).await;
     }
     let ep = endpoint(&method, &path, request.headers())?;
-    let request_permit = gw.requests.clone().try_acquire_owned().map_err(|_| failure(503, "global request limit reached"))?;
+    let request_permit = incoming.then(|| gw.requests.clone().try_acquire_owned().map_err(|_| failure(503, "global request limit reached"))).transpose()?;
     let raw = match header(request.headers(), "x-apibond-raw")?.as_deref() {
         None | Some("false") => false,
         Some("true") => true,
@@ -73,14 +83,19 @@ pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, Ap
     let mut body_budget = None;
     let mut inspected_body = None;
     let mut original_body = Some(body);
-    if ep.json && !raw {
-        if !json_type(&parts.headers) {
+    let boundary = if ep.upload {
+        Some(parts.headers.get("content-type").and_then(|v| v.to_str().ok()).and_then(multipart::boundary).ok_or_else(|| failure(415, "file upload requires multipart/form-data with boundary"))?)
+    } else {
+        None
+    };
+    if (ep.json && !raw) || ep.multipart_model {
+        if !ep.multipart_model && !json_type(&parts.headers) {
             return Err(failure(415, "inspected requests require application/json"));
         }
         if parts.headers.get("content-encoding").is_some_and(|v| v != "identity") {
             return Err(failure(415, "compressed inspected JSON is not supported; send identity encoding"));
         }
-        let limit = gw.config.limits.max_json_bytes;
+        let limit = if ep.multipart_model { gw.config.limits.max_upload_bytes.min(gw.config.limits.buffered_json_budget_bytes / 2) } else { gw.config.limits.max_json_bytes };
         if content_length.is_some_and(|n| n > limit) {
             return Err(failure(413, "JSON request exceeds byte limit"));
         }
@@ -93,24 +108,46 @@ pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, Ap
             drop(budget.split(release));
         }
         let fallback = gw.config.routing.user_id_fallback;
-        let inspect_body = if ep.api == Api::Embeddings { inspect::inspect_embeddings } else { inspect::inspect };
-        let (inspected, data) = if total >= 1024 * 1024 {
-            tokio::task::spawn_blocking(move || {
-                let data = accept::assemble(pieces, total);
-                (inspect_body(&data, fallback), data)
-            })
-            .await
-            .map_err(|_| failure(500, "JSON inspection worker failed"))?
-        } else {
+        let batch = path == "/v1/messages/batches";
+        let inspect = move || {
             let data = accept::assemble(pieces, total);
-            (inspect_body(&data, fallback), data)
+            let inspected = match boundary {
+                Some(boundary) => multipart::model(&data, &boundary).map(|model| {
+                    let mut meta = Metadata::default();
+                    if let Some((model, span)) = model {
+                        meta.model = Some(model.to_owned());
+                        meta.model_span = Some(span);
+                    }
+                    meta
+                }),
+                None if batch => inspect::inspect_batch(&data),
+                None if ep.api == Api::Embeddings => inspect::inspect_embeddings(&data, fallback),
+                None => inspect::inspect(&data, fallback),
+            };
+            (inspected, data)
         };
+        let (inspected, data) = if total >= 1024 * 1024 { tokio::task::spawn_blocking(inspect).await.map_err(|_| failure(500, "request inspection worker failed"))? } else { inspect() };
         meta = inspected.map_err(|e| failure(400, e))?;
-        if meta.model.is_none() && !(ep.api == Api::Responses && meta.previous.is_some()) {
+        if meta.model.is_none() && !ep.model_optional {
             return Err(failure(400, "inspected creation requires a public model in JSON"));
         }
         body_budget = Some(budget);
         inspected_body = Some(data);
+    }
+    match path.as_str() {
+        "/v1/audio/transcriptions" | "/v1/audio/translations" => meta.requires(Capability::AudioInput),
+        "/v1/audio/speech" => meta.requires(Capability::AudioOutput),
+        "/v1/images/generations" => meta.requires(Capability::ImageOutput),
+        "/v1/images/edits" | "/v1/images/variations" => {
+            meta.requires(Capability::ImageInput);
+            meta.requires(Capability::ImageOutput);
+        }
+        _ => {}
+    }
+    for model in &meta.batch_models {
+        if !gw.config.models.contains_key(&model.alias) {
+            return Err(failure(404, "unknown public model in batch"));
+        }
     }
     if let (Some(h), Some(b)) = (&header_model, &meta.model)
         && h != b
@@ -126,19 +163,13 @@ pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, Ap
                 return Err(failure(400, "raw mode is not enabled for this model"));
             }
         }
-        None if meta.previous.is_none() && meta.files.is_empty() && resource.is_none() => {
+        None if !ep.model_optional => {
             return Err(failure(400, "supply a public model (x-apibond-model for files and unknown resource URLs)"));
         }
         None => {}
     }
     if raw && !json_type(&parts.headers) {
         return Err(failure(415, "raw mode requires JSON content type"));
-    }
-    if ep.upload {
-        let ct = parts.headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("");
-        if !ct.starts_with("multipart/form-data;") || !ct.contains("boundary=") {
-            return Err(failure(415, "file upload requires multipart/form-data with boundary"));
-        }
     }
     let (session, issued) = match header_session.or(meta.session.clone()) {
         Some(session) => (session, None),
@@ -147,6 +178,16 @@ pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, Ap
             (session.clone(), Some(session))
         }
     };
+    if incoming && !raw && method == Method::POST
+        && let (Some(profiles), Some(protocol), Some(alias)) = (&gw.mcp, Protocol::for_path(&path), alias.as_deref())
+        && let Some(profile) = profiles.get(alias)?
+    {
+        let request = ManagedRequest {
+            protocol, profile, parts, data: inspected_body.expect("MCP endpoints use inspected JSON"), session, issued,
+            permit: request_permit.expect("incoming request has a permit"), input_budget: body_budget,
+        };
+        return request.run(gw).await;
+    }
     let accepted = match inspected_body {
         Some(data) => sink.place(data).await?,
         None => {
@@ -166,7 +207,7 @@ pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, Ap
         method: method.as_str().to_owned(),
         path_query,
         api: ep.api,
-        observe: ep.observe,
+        observe: ep.observe && (path != "/v1/chat/completions" || raw || meta.store || meta.capabilities.contains(&Capability::AudioOutput)),
         raw,
         resource,
         scope: auth::hex(&scope),
@@ -176,6 +217,12 @@ pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, Ap
         previous: meta.previous,
         files: meta.files,
         untracked_state: meta.untracked_state,
+        state: meta.state,
+        capabilities: meta.capabilities,
+        batch_models: meta.batch_models,
+        model_optional: ep.model_optional,
+        multipart_model: ep.multipart_model,
+        answer_runs: true,
         model_span: meta.model_span.map(|r| (r.start, r.end)),
         body: body_ref,
         deadline_ms: gw.config.events.call_deadline_ms,

@@ -6,7 +6,8 @@
 //! given back (an event, not a timer) until the call's deadline.
 
 use super::{BackendGuard, Owner, Pool, Routing, Scope, Session, SessionKey};
-use apibond_config::Api;
+use apibond_config::{Api, Capability};
+use apibond_wire::BatchModel;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -27,18 +28,20 @@ pub struct Selection {
     pub backend: Arc<super::Backend>,
     pub backend_index: usize,
     pub upstream_model: String,
-    _capacity: BackendGuard,
-    session: Option<(Arc<Pool>, SessionKey)>,
+    pub(crate) capacity: BackendGuard,
+    session: Option<(Arc<Pool>, SessionKey, u64)>,
 }
 
 impl Drop for Selection {
     fn drop(&mut self) {
-        if let Some((pool, key)) = &self.session
+        if let Some((pool, key, binding)) = &self.session
             && let Some(entry) = pool.sessions.lock().entries.get_mut(key)
+            && entry.binding == *binding
         {
             entry.active = entry.active.saturating_sub(1);
             entry.last = Instant::now();
         }
+
     }
 }
 
@@ -50,6 +53,8 @@ pub struct Route<'a> {
     pub explicit: Option<&'a str>,
     pub owners: Vec<Owner>,
     pub needs_pin: bool,
+    pub capabilities: &'a [Capability],
+    pub batch_models: &'a [BatchModel],
 }
 
 /// What one selection attempt came to.
@@ -74,6 +79,16 @@ impl Routing {
         }
     }
 
+    fn supports_binding(&self, binding: &super::Binding, route: &Route<'_>) -> bool {
+        let supports = |binding: &super::Binding, required: &[Capability]| binding.capabilities.as_ref().is_none_or(|supported| required.iter().all(|capability| supported.contains(capability)));
+        self.backends[binding.backend].config.apis.contains(&route.api)
+            && supports(binding, route.capabilities)
+            && route
+                .batch_models
+                .iter()
+                .all(|model| self.pools.get(&model.alias).is_some_and(|pool| pool.bindings.iter().any(|other| other.backend == binding.backend && supports(other, &model.capabilities))))
+    }
+
     pub(crate) fn try_select(&self, r: &Route<'_>) -> Result<Option<Selection>, RouteError> {
         let pool = self.pools.get(r.alias).ok_or_else(|| RouteError::new(404, "unknown public model"))?;
         let mut sessions = pool.sessions.lock();
@@ -95,9 +110,6 @@ impl Routing {
         }
         let pinned = if let Some(session) = key.as_ref().and_then(|k| sessions.entries.get(k)) {
             let binding = pool.bindings.iter().find(|binding| binding.identity == session.binding);
-            if binding.is_none() && session.active > 0 {
-                return Ok(None);
-            }
             binding.map(|binding| binding.backend)
         } else {
             None
@@ -120,10 +132,13 @@ impl Routing {
         if let Some(index) = preferred {
             let binding = pool.bindings.iter().find(|b| b.backend == index).ok_or_else(|| RouteError::new(409, "owner is outside the selected model pool"))?;
             let b = &self.backends[binding.backend];
-            if !b.config.apis.contains(&r.api) {
-                return Err(RouteError::new(409, "pinned backend does not support this API family"));
+            if !self.supports_binding(binding, r) {
+                if forced.is_some() || !b.config.apis.contains(&r.api) || key.as_ref().is_some_and(|k| sessions.entries.peek(k).is_some_and(|session| session.active > 0)) {
+                    return Err(RouteError::new(409, "pinned backend does not support the requested API or capability"));
+                }
+                preferred = None;
             }
-            if !b.available() {
+            if preferred.is_some() && !b.available() {
                 if forced.is_some() || r.needs_pin || !r.owners.is_empty() {
                     return Err(RouteError::new(503, "state owner is unavailable"));
                 }
@@ -141,7 +156,7 @@ impl Routing {
             .enumerate()
             .filter(|(_, binding)| {
                 let b = &self.backends[binding.backend];
-                b.config.apis.contains(&r.api) && b.available() && preferred.is_none_or(|p| p == binding.backend)
+                self.supports_binding(binding, r) && b.available() && preferred.is_none_or(|p| p == binding.backend)
             })
             .map(|(position, binding)| {
                 let backend = &self.backends[binding.backend];
@@ -149,6 +164,12 @@ impl Routing {
             })
             .collect::<Vec<_>>();
         if candidates.is_empty() {
+            if (!r.capabilities.is_empty() || !r.batch_models.is_empty())
+                && pool.bindings.iter().any(|b| self.backends[b.backend].config.apis.contains(&r.api))
+                && !pool.bindings.iter().any(|b| self.supports_binding(b, r))
+            {
+                return Err(RouteError::new(400, "no backend supports all requested model capabilities"));
+            }
             return Err(RouteError::new(503, "no eligible backend has free capacity"));
         }
         let count = pool.bindings.len();
@@ -188,8 +209,8 @@ impl Routing {
                 backend: self.backends[binding.backend].clone(),
                 backend_index: binding.backend,
                 upstream_model: binding.model.clone(),
-                _capacity: capacity,
-                session: key.map(|k| (pool.clone(), k)),
+                capacity,
+                session: key.map(|k| (pool.clone(), k, binding.identity)),
             }));
         }
         Ok(None)

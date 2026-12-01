@@ -4,7 +4,8 @@
 //! upstream connection takes them.
 
 use crate::parts::Series;
-use apibond_native::rewrite::{Piece, body_segments, plan, planned_len};
+use crate::routing::RouteError;
+use apibond_native::rewrite::{Piece, json_model, planned_len, replace_plan, replace_segments};
 use bytes::Bytes;
 use std::io;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -18,43 +19,81 @@ pub enum Source {
 }
 
 /// The body to send and its exact length.
-pub fn build(source: Source, span: Option<(usize, usize)>, rewrite_to: Option<&str>) -> (reqwest::Body, u64) {
+pub fn build(source: Source, span: Option<(usize, usize)>, rewrite_to: Option<&str>, multipart: bool) -> (reqwest::Body, u64) {
     let span = span.map(|(start, end)| start..end);
+    let replacement = rewrite_to.map(|model| if multipart { Bytes::copy_from_slice(model.as_bytes()) } else { json_model(model) });
     match source {
         Source::Inline(bytes) => {
-            let chunks = match rewrite_to {
-                Some(model) => body_segments(bytes, span, model),
+            let chunks = match replacement {
+                Some(model) => replace_segments(bytes, span, model),
                 None => vec![bytes],
             };
-            let len = chunks.iter().map(Bytes::len).sum::<usize>() as u64;
-            if chunks.len() == 1 && chunks[0].len() <= QUANTUM {
-                return (reqwest::Body::from(chunks.into_iter().next().unwrap_or_default()), len);
-            }
-            let stream = async_stream::stream! {
-                let mut count = 0usize;
-                for mut chunk in chunks {
-                    while !chunk.is_empty() {
-                        let n = QUANTUM.min(chunk.len());
-                        yield Ok::<_, io::Error>(chunk.split_to(n));
-                        count += 1;
-                        if count.is_multiple_of(4) {
-                            tokio::task::yield_now().await;
-                        }
-                    }
-                }
-            };
-            (reqwest::Body::wrap_stream(stream), len)
+            from_chunks(chunks)
         }
         Source::Series(series) => {
             let len = series.len as usize;
-            let pieces = match rewrite_to {
-                Some(model) => plan(len, span, model),
+            let pieces = match replacement {
+                Some(model) => replace_plan(len, span, model),
                 None => vec![Piece::Original(0..len)],
             };
             let total = planned_len(&pieces) as u64;
             (reqwest::Body::wrap_stream(series_stream(series, pieces)), total)
         }
     }
+}
+
+pub fn batch(source: Source, models: impl IntoIterator<Item = ((usize, usize), impl AsRef<str>)>) -> Result<(reqwest::Body, u64), RouteError> {
+    let len = match &source {
+        Source::Inline(bytes) => bytes.len(),
+        Source::Series(series) => series.len as usize,
+    };
+    let mut pieces = Vec::new();
+    let mut previous = 0;
+    for ((start, end), model) in models {
+        if start < previous || end < start || end > len {
+            return Err(RouteError::new(400, "invalid batch model span"));
+        }
+        pieces.push(Piece::Original(previous..start));
+        pieces.push(Piece::Insert(json_model(model.as_ref())));
+        previous = end;
+    }
+    pieces.push(Piece::Original(previous..len));
+    Ok(match source {
+        Source::Inline(bytes) => from_chunks(
+            pieces
+                .into_iter()
+                .map(|piece| match piece {
+                    Piece::Original(range) => bytes.slice(range),
+                    Piece::Insert(value) => value,
+                })
+                .collect(),
+        ),
+        Source::Series(series) => {
+            let len = planned_len(&pieces) as u64;
+            (reqwest::Body::wrap_stream(series_stream(series, pieces)), len)
+        }
+    })
+}
+
+fn from_chunks(chunks: Vec<Bytes>) -> (reqwest::Body, u64) {
+    let len = chunks.iter().map(Bytes::len).sum::<usize>() as u64;
+    if chunks.len() == 1 && chunks[0].len() <= QUANTUM {
+        return (reqwest::Body::from(chunks.into_iter().next().unwrap_or_default()), len);
+    }
+    let stream = async_stream::stream! {
+        let mut count = 0usize;
+        for mut chunk in chunks {
+            while !chunk.is_empty() {
+                let n = QUANTUM.min(chunk.len());
+                yield Ok::<_, io::Error>(chunk.split_to(n));
+                count += 1;
+                if count.is_multiple_of(4) {
+                    tokio::task::yield_now().await;
+                }
+            }
+        }
+    };
+    (reqwest::Body::wrap_stream(stream), len)
 }
 
 /// The bytes of `pieces`, reading original ranges from the part files.
@@ -111,7 +150,7 @@ mod tests {
         }
         let span = (9, 23);
         let expected = body.replace("\"bonded-model\"", "\"actual-model\"");
-        let pieces = plan(body.len(), Some(span.0..span.1), "actual-model");
+        let pieces = replace_plan(body.len(), Some(span.0..span.1), json_model("actual-model"));
         let mut stream = Box::pin(series_stream(Series { parts, len: body.len() as u64 }, pieces));
         let mut built = Vec::new();
         while let Some(chunk) = stream.next().await {

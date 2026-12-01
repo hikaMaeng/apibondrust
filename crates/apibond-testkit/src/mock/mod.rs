@@ -51,6 +51,9 @@ impl Mock {
 
 pub async fn mock(State(state): State<Mock>, request: Request) -> Response {
     let path = request.uri().path_and_query().map(|p| p.as_str().to_string()).unwrap_or_default();
+    if path == "/v1/models" && request.method() == axum::http::Method::HEAD {
+        return StatusCode::NO_CONTENT.into_response();
+    }
     if path == "/health" {
         return StatusCode::from_u16(state.health_status.load(Ordering::Relaxed) as u16).unwrap_or(StatusCode::OK).into_response();
     }
@@ -68,11 +71,15 @@ pub async fn mock(State(state): State<Mock>, request: Request) -> Response {
             _ => axum::Json(json!({"queue":0})).into_response(),
         };
     }
+    let method = request.method().clone();
     let headers = request.headers().clone();
     let body = to_bytes(request.into_body(), 128 * 1024 * 1024).await.unwrap_or_default();
     state.seen.lock().expect("seen lock").push(Seen { at: Instant::now(), path: path.clone(), headers: headers.clone(), body: body.clone() });
     if path.starts_with("/v1/files/") {
         return ([("content-type", "application/octet-stream")], "file bytes").into_response();
+    }
+    if path.split('?').next() == Some("/v1/files") && method == axum::http::Method::GET {
+        return axum::Json(json!({"object":"list","data":[],"has_more":false})).into_response();
     }
     if path == "/v1/files" {
         let id = format!("file_{}_{}", state.id, state.counter.fetch_add(1, Ordering::Relaxed));

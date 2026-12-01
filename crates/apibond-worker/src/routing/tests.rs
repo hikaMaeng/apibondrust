@@ -11,7 +11,7 @@ fn config() -> Config {
 }
 
 fn route<'a>(alias: &'a str, session: Option<&'a str>) -> Route<'a> {
-    Route { alias, api: Api::Openai, scope: [0; 32], session, explicit: None, owners: vec![], needs_pin: false }
+    Route { alias, api: Api::Openai, scope: [0; 32], session, explicit: None, owners: vec![], needs_pin: false, capabilities: &[], batch_models: &[] }
 }
 
 /// Ported from the original `shared_backend_capacity_and_map_lru`. A full
@@ -58,7 +58,7 @@ fn review_sorting_snapshots_remain_ordered_with_live_counter_changes() {
     for i in 0..32 {
         let id = format!("b{i:02}");
         cfg.backends.insert(id.clone(), template.clone());
-        bindings.push(apibond_config::Binding { backend: id, model: "actual-model".into() });
+        bindings.push(apibond_config::Binding { backend: id, model: "actual-model".into(), capabilities: None });
     }
     cfg.models.get_mut("bonded-model").unwrap().backends = bindings;
     let app = Routing::new(cfg, &ProcessEnv).unwrap();
@@ -158,7 +158,7 @@ fn owner_survives_reordering_but_a_retired_binding_stays_retired() {
     old.remember([0; 32], "openai", "resp_before".into(), "bonded-model", 0);
 
     config.backends.insert("first".into(), config.backends["server-a"].clone());
-    config.models.get_mut("bonded-model").unwrap().backends.push(apibond_config::Binding { backend: "first".into(), model: "new-model".into() });
+    config.models.get_mut("bonded-model").unwrap().backends.push(apibond_config::Binding { backend: "first".into(), model: "new-model".into(), capabilities: None });
     table.apply(&serde_json::to_vec(&config).unwrap(), &ProcessEnv).unwrap();
     let current = table.snapshot();
     let mut route = route("bonded-model", None);

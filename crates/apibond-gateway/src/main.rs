@@ -31,15 +31,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
     let path = std::path::absolute(args.config)?;
     let config = Config::load(&path).map_err(std::io::Error::other)?;
-    let admin = AdminConfig::from_env(path, &ProcessEnv).map_err(std::io::Error::other)?;
+    let admin = AdminConfig::from_env(path.clone(), &ProcessEnv).map_err(std::io::Error::other)?;
     if args.check {
         println!("Configuration valid: {} models, {} event servers", config.models.len(), config.events.servers.len());
         return Ok(());
     }
-    tokio::runtime::Builder::new_multi_thread().worker_threads(config.runtime.threads()).event_interval(8).global_queue_interval(8).enable_all().build()?.block_on(serve(config, admin))
+    tokio::runtime::Builder::new_multi_thread().worker_threads(config.runtime.threads()).event_interval(8).global_queue_interval(8).enable_all().build()?.block_on(serve(config, admin, path))
 }
 
-async fn serve(config: Config, admin: Option<AdminConfig>) -> Result<(), Box<dyn std::error::Error>> {
+async fn serve(config: Config, admin: Option<AdminConfig>, path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "apibond_gateway=info".into())).init();
     if matches!(config.inbound_auth, InboundAuth::None) {
         tracing::warn!("inbound authentication is explicitly disabled");
@@ -51,7 +51,7 @@ async fn serve(config: Config, admin: Option<AdminConfig>) -> Result<(), Box<dyn
     let listener = tokio::net::TcpListener::bind(config.listen).await?;
     let shutdown_secs = config.transport.shutdown_timeout_secs;
     let servers = Servers::new(&config.events.servers);
-    let gateway = Gateway::start(config, &ProcessEnv, Arc::new(Tcp::new(token)), &servers, "apibond").map_err(std::io::Error::other)?;
+    let gateway = Gateway::start_with_config_path(config, &ProcessEnv, Arc::new(Tcp::new(token)), &servers, "apibond", &path).map_err(std::io::Error::other)?;
     tracing::info!(address = %listener.local_addr()?, "apibond gateway listening");
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let listener = listener.tap_io(|socket| {

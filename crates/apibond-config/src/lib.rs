@@ -16,7 +16,7 @@ mod schema;
 mod secret;
 mod validate;
 
-pub use apibond_wire::Api;
+pub use apibond_wire::{Api, Capability};
 pub use schema::*;
 pub use secret::{Env, ProcessEnv, secret};
 pub use validate::{reserved_header, valid_id};

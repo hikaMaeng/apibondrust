@@ -9,6 +9,7 @@ use axum::{
     body::{Body, Bytes, to_bytes},
     extract::{Request, State},
     response::{IntoResponse, Response},
+    routing::post,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -46,7 +47,7 @@ struct Fixture {
 impl Fixture {
     async fn new(idle_ms: Option<u64>) -> Self {
         let calls = Arc::new(AtomicUsize::new(0));
-        let upstream = serve(Router::new().fallback(upstream).with_state(calls.clone())).await;
+        let upstream = serve(Router::new().route("/v1/chat/completions", post(upstream)).with_state(calls.clone())).await;
         let mut config: Value = serde_json::from_str(include_str!("../../../apibond.example.json")).unwrap();
         config["limits"]["max_open_requests"] = json!(4);
         config["limits"]["max_json_bytes"] = json!(1024);

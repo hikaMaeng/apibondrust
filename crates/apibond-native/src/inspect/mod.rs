@@ -2,7 +2,8 @@
 //! duplicate keys are rejected, unknown fields stay opaque, and nothing but
 //! the native content fields is walked.
 
-use apibond_config::{Result, valid_id};
+use apibond_config::{Capability, Result, valid_id};
+use apibond_wire::BatchModel;
 use bytes::Bytes;
 use serde::{
     Deserialize, Deserializer,
@@ -59,6 +60,18 @@ pub struct Metadata {
     pub previous: Option<String>,
     pub files: Vec<String>,
     pub untracked_state: bool,
+    pub state: Vec<String>,
+    pub capabilities: Vec<Capability>,
+    pub batch_models: Vec<BatchModel>,
+    pub store: bool,
+}
+
+impl Metadata {
+    pub fn requires(&mut self, capability: Capability) {
+        if !self.capabilities.contains(&capability) {
+            self.capabilities.push(capability);
+        }
+    }
 }
 
 pub fn inspect(body: &Bytes, user_fallback: bool) -> Result<Metadata> {
@@ -67,6 +80,37 @@ pub fn inspect(body: &Bytes, user_fallback: bool) -> Result<Metadata> {
 
 pub fn inspect_embeddings(body: &Bytes, user_fallback: bool) -> Result<Metadata> {
     inspect_body(body, user_fallback, false)
+}
+
+pub fn inspect_batch(body: &Bytes) -> Result<Metadata> {
+    let root: Fields<'_> = serde_json::from_slice(body).map_err(|error| format!("invalid batch JSON: {error}"))?;
+    let requests = array_limit(root.get("requests").ok_or("batch requires requests")?, 100_000)?;
+    if requests.is_empty() {
+        return Err("invalid batch request count".into());
+    }
+    let mut meta = Metadata::default();
+    for item in requests {
+        let params = fields(item)?.get("params").ok_or("batch request requires params")?;
+        let start = params.get().as_ptr() as usize - body.as_ptr() as usize;
+        let inspected = inspect_body(&body.slice(start..start + params.get().len()), false, true)?;
+        let alias = inspected.model.ok_or("batch request requires a model")?;
+        let span = inspected.model_span.ok_or("batch request requires a model span")?;
+        meta.model.get_or_insert_with(|| alias.clone());
+        meta.batch_models.push(BatchModel { alias, span: (start + span.start, start + span.end), capabilities: inspected.capabilities });
+        meta.files.extend(inspected.files);
+        meta.state.extend(inspected.state);
+        meta.state.extend(inspected.previous);
+        meta.untracked_state |= inspected.untracked_state;
+        if meta.files.len() + meta.state.len() > 4096 {
+            return Err("too many batch state references".into());
+        }
+    }
+    meta.batch_models.sort_by_key(|model| model.span.0);
+    meta.files.sort_unstable();
+    meta.files.dedup();
+    meta.state.sort_unstable();
+    meta.state.dedup();
+    Ok(meta)
 }
 
 fn inspect_body(body: &Bytes, user_fallback: bool, native_state: bool) -> Result<Metadata> {
@@ -87,10 +131,34 @@ fn inspect_body(body: &Bytes, user_fallback: bool, native_state: bool) -> Result
         meta.session = root.string("user")?;
     }
     if native_state {
-        for key in ["conversation", "container", "skills"] {
-            if root.get(key).is_some_and(|v| v.get() != "null") {
-                meta.untracked_state = true;
+        meta.store = root.get("store").is_some_and(|value| value.get() == "true");
+        for key in ["conversation", "container", "previous_message_id"] {
+            if let Some(raw) = root.get(key).filter(|v| v.get() != "null") {
+                if raw.get().starts_with('{') {
+                    if let Some(id) = fields(raw)?.string("id")? {
+                        meta.state.push(id);
+                    }
+                } else if let Some(id) = root.string(key)? {
+                    meta.state.push(id);
+                }
             }
+        }
+        if root.get("skills").is_some_and(|raw| raw.get() != "null") {
+            meta.untracked_state = true;
+        }
+        if let Some(raw) = root.get("modalities")
+            && let Ok(modalities) = array(raw)
+            && modalities.iter().any(|item| serde_json::from_str::<String>(item.get()).is_ok_and(|value| value == "audio"))
+        {
+            meta.requires(Capability::AudioOutput);
+        }
+        if root.get("functions").and_then(|raw| array(raw).ok()).is_some_and(|functions| !functions.is_empty()) {
+            meta.requires(Capability::Tools);
+        }
+        if ["response_format", "output_format"].iter().any(|key| is_structured(root.get(key)))
+            || ["text", "output_config"].iter().any(|key| is_structured(root.get(key).and_then(|raw| fields(raw).ok()).and_then(|options| options.get("format"))))
+        {
+            meta.requires(Capability::StructuredOutput);
         }
         if let Some(v) = root.get("prompt").filter(|v| v.get().starts_with('{')) {
             let f: Fields<'_> = serde_json::from_str(v.get()).map_err(|e| e.to_string())?;
@@ -98,7 +166,7 @@ fn inspect_body(body: &Bytes, user_fallback: bool, native_state: bool) -> Result
                 meta.untracked_state = true;
             }
         }
-        for key in ["input", "messages"] {
+        for key in ["input", "messages", "items", "images", "mask"] {
             if let Some(v) = root.get(key) {
                 walk_content(v, 0, &mut meta)?;
             }
@@ -107,11 +175,13 @@ fn inspect_body(body: &Bytes, user_fallback: bool, native_state: bool) -> Result
             walk_tools(v, &mut meta)?;
         }
     }
-    for id in meta.model.iter().chain(meta.session.iter()).chain(meta.previous.iter()).chain(meta.files.iter()) {
+    for id in meta.model.iter().chain(meta.session.iter()).chain(meta.previous.iter()).chain(meta.files.iter()).chain(meta.state.iter()) {
         valid_id(id)?;
     }
     meta.files.sort_unstable();
     meta.files.dedup();
+    meta.state.sort_unstable();
+    meta.state.dedup();
     Ok(meta)
 }
 
@@ -119,16 +189,20 @@ fn fields(raw: &RawValue) -> Result<Fields<'_>> {
     serde_json::from_str(raw.get()).map_err(|e| e.to_string())
 }
 fn array(raw: &RawValue) -> Result<Vec<&RawValue>> {
-    struct Bounded;
+    array_limit(raw, 65_536)
+}
+
+fn array_limit(raw: &RawValue, max_entries: usize) -> Result<Vec<&RawValue>> {
+    struct Bounded(usize);
     impl<'de> Visitor<'de> for Bounded {
         type Value = Vec<&'de RawValue>;
         fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            f.write_str("array with at most 65536 items")
+            write!(f, "array with at most {} items", self.0)
         }
         fn visit_seq<A: de::SeqAccess<'de>>(self, mut input: A) -> std::result::Result<Self::Value, A::Error> {
             let mut result = Vec::new();
             while let Some(v) = input.next_element::<&'de RawValue>()? {
-                if result.len() >= 65536 {
+                if result.len() >= self.0 {
                     return Err(de::Error::custom("too many native array entries"));
                 }
                 result.push(v);
@@ -137,7 +211,7 @@ fn array(raw: &RawValue) -> Result<Vec<&RawValue>> {
         }
     }
     let mut d = serde_json::Deserializer::from_str(raw.get());
-    d.deserialize_seq(Bounded).map_err(|e| e.to_string())
+    d.deserialize_seq(Bounded(max_entries)).map_err(|e| e.to_string())
 }
 fn walk_content(raw: &RawValue, depth: usize, m: &mut Metadata) -> Result<()> {
     if depth > 128 {
@@ -152,13 +226,32 @@ fn walk_content(raw: &RawValue, depth: usize, m: &mut Metadata) -> Result<()> {
         Some(b'{') => {
             let f = fields(raw)?;
             let kind = f.get("type").and_then(|v| serde_json::from_str::<String>(v.get()).ok());
-            if matches!(kind.as_deref(), Some("input_file" | "input_image" | "container_upload"))
+            match kind.as_deref() {
+                Some("image" | "image_url" | "input_image" | "computer_screenshot") => m.requires(Capability::ImageInput),
+                Some("input_audio" | "audio") => m.requires(Capability::AudioInput),
+                Some("file" | "input_file" | "document" | "container_upload") => m.requires(Capability::FileInput),
+                Some("tool_use" | "tool_result" | "function_call" | "function_call_output" | "custom_tool_call" | "custom_tool_call_output") => m.requires(Capability::Tools),
+                _ => {}
+            }
+            if f.get("tool_calls").is_some_and(|raw| raw.get() != "null") {
+                m.requires(Capability::Tools);
+            }
+            if f.string("role").ok().flatten().as_deref() == Some("assistant")
+                && let Some(audio) = f.get("audio").filter(|raw| raw.get().starts_with('{'))
+                && let Some(id) = fields(audio)?.string("id")?
+            {
+                m.state.push(id);
+                m.requires(Capability::AudioOutput);
+            }
+            if (matches!(kind.as_deref(), Some("input_file" | "input_image" | "container_upload" | "computer_screenshot")) || kind.is_none())
                 && let Some(id) = f.string("file_id")?
             {
                 m.files.push(id);
             }
-            if kind.as_deref() == Some("item_reference") {
-                m.untracked_state = true;
+            if kind.as_deref() == Some("item_reference")
+                && let Some(id) = f.string("id")?
+            {
+                m.state.push(id);
             }
             if let Some(source) = f.get("source").filter(|v| v.get().starts_with('{')) {
                 let source = fields(source)?;
@@ -181,44 +274,71 @@ fn walk_content(raw: &RawValue, depth: usize, m: &mut Metadata) -> Result<()> {
         }
         _ => (),
     }
-    if m.files.len() > 4096 {
+    if m.files.len() + m.state.len() > 4096 {
         return Err("too many file references".into());
     }
     Ok(())
 }
 fn walk_tools(raw: &RawValue, m: &mut Metadata) -> Result<()> {
     let tools = array(raw)?;
+    if !tools.is_empty() {
+        m.requires(Capability::Tools);
+    }
     for tool in tools {
         let f = fields(tool)?;
         match f.string("type")?.as_deref() {
+            Some("image_generation") => m.requires(Capability::ImageOutput),
             Some("file_search") => {
-                if f.get("vector_store_ids").is_some() {
-                    m.untracked_state = true;
+                if let Some(ids) = f.get("vector_store_ids").filter(|v| v.get() != "null") {
+                    read_ids(ids, &mut m.state)?;
                 }
             }
             Some("code_interpreter") => {
                 if let Some(c) = f.get("container").filter(|v| v.get() != "null") {
                     if c.get().starts_with('"') {
-                        m.untracked_state = true;
+                        let id: String = serde_json::from_str(c.get()).map_err(|_| "container must be a string")?;
+                        m.state.push(id);
                     } else if c.get().starts_with('{') {
                         let c = fields(c)?;
                         if let Some(ids) = c.get("file_ids").filter(|v| v.get() != "null") {
-                            for id in array(ids)? {
-                                if m.files.len() >= 4096 {
-                                    return Err("too many file references".into());
-                                }
-                                let id: String = serde_json::from_str(id.get()).map_err(|_| "file_ids must be strings")?;
-                                valid_id(&id)?;
-                                m.files.push(id);
-                            }
+                            read_ids(ids, &mut m.files)?;
                         }
+                    }
+                }
+            }
+            Some("shell") => {
+                if let Some(raw) = f.get("environment").filter(|raw| raw.get().starts_with('{')) {
+                    let environment = fields(raw)?;
+                    if let Some(id) = environment.string("container_id")? {
+                        m.state.push(id);
+                    }
+                    if let Some(ids) = environment.get("file_ids").filter(|v| v.get() != "null") {
+                        read_ids(ids, &mut m.files)?;
                     }
                 }
             }
             _ => (),
         }
+        if m.files.len() + m.state.len() > 4096 {
+            return Err("too many state references".into());
+        }
     }
     Ok(())
+}
+
+fn read_ids(raw: &RawValue, target: &mut Vec<String>) -> Result<()> {
+    for value in array(raw)? {
+        if target.len() >= 4096 {
+            return Err("too many state references".into());
+        }
+        let id = serde_json::from_str(value.get()).map_err(|_| "resource IDs must be strings")?;
+        target.push(id);
+    }
+    Ok(())
+}
+
+fn is_structured(raw: Option<&RawValue>) -> bool {
+    raw.and_then(|raw| fields(raw).ok()).and_then(|format| format.string("type").ok().flatten()).is_some_and(|kind| matches!(kind.as_str(), "json_schema" | "json_object"))
 }
 
 #[cfg(test)]

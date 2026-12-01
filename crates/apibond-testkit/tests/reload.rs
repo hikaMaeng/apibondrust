@@ -73,7 +73,7 @@ fn add_node(config: &mut Config, url: &str) {
     backend.base_url = format!("{url}/v1");
     backend.capacity = 1;
     config.backends.insert("added".into(), backend);
-    config.models.get_mut("public").unwrap().backends.push(Binding { backend: "added".into(), model: "new-model".into() });
+    config.models.get_mut("public").unwrap().backends.push(Binding { backend: "added".into(), model: "new-model".into(), capabilities: None });
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -208,7 +208,17 @@ async fn waiting_calls_see_reload_while_the_original_stream_and_pin_survive() {
     assert!(body.next().await.is_none());
     let response = post().header("x-session-id", "fixed").send().await.unwrap();
     assert_eq!(response.headers()["x-apibond-backend"], "old");
-    finish.notify_one();
+    let mut body = response.bytes_stream();
+    assert!(body.next().await.unwrap().unwrap().starts_with(b"data: parked"));
+    candidate.backends.remove("old");
+    candidate.models.get_mut("public").unwrap().backends.retain(|binding| binding.backend != "old");
+    admin.save(&candidate);
+    assert_eq!(admin.reload(&stack).await.0, 200);
+    let response = tokio::time::timeout(Duration::from_secs(2), post().header("x-session-id", "fixed").send()).await.unwrap().unwrap();
+    assert_eq!(response.headers()["x-apibond-backend"], "added");
     response.bytes().await.unwrap();
+    finish.notify_one();
+    assert!(body.next().await.unwrap().unwrap().starts_with(b"data: [DONE]"));
+    assert!(body.next().await.is_none());
     stack.wait_idle().await;
 }

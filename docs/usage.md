@@ -34,6 +34,12 @@
 
 크기 값은 1..15 MiB여야 한다(이벤트 하나의 본문 상한 16 MiB, B13).
 
+### 모델 라우팅
+
+`models.<별칭>.backends[].capabilities`에 백엔드별 지원 기능을 적는다. 값은 `tools`, `image_input`, `image_output`, `audio_input`, `audio_output`, `file_input`, `structured_output`이다. 생략하면 원래와 같이 모델과 API 계열로 배정한다. 빈 배열은 이 목록에 있는 기능을 모두 지원하지 않는다는 표시다.
+
+`routing.default_models`에는 본문에 모델이 없는 요청에 쓸 별칭을 API 계열별로 정한다. 예를 들어 `{"openai":"bonded-model","responses":"bonded-model"}`로 설정한다. 요청에 모델이나 이미 관측한 리소스 ID가 없으면 기존 세션과 이 기본값을 순서대로 확인한다. 기본값도 없으면 해당 API를 쓰는 첫 별칭을 고른다.
+
 ### 실행 중 라우팅 설정 다시 읽기
 
 Apibond 로컬 운영 HTTP 포트는 `18180`이다. 추론과 관리 API를 같은 게이트웨이에서 받으며, 관리 API는 게이트웨이 호스트의 루프백 접속만 허용한다. 워커 한 대 구성에서 게이트웨이와 워커를 시작할 때 같은 `APIBOND_ADMIN_TOKEN`과 같은 JSON을 지정한다. JSON을 저장한 뒤 호출한다.
@@ -46,9 +52,34 @@ curl.exe --fail-with-body -X POST -H "Authorization: Bearer $env:APIBOND_ADMIN_T
 
 리로드 범위는 `backends`, 기존 공개 모델의 백엔드 매핑, `routing.default_models`다. 공개 모델 목록에 표시되는 별칭, API 계열, raw 설정을 바꾸려면 재시작이 필요하다. 백엔드별 용량은 바뀌지만 Ruvent 호출 슬롯은 시작 시 값으로 유지된다. `health_path`를 둔 신규 노드는 상태 확인을 통과한 뒤 배정에 참여한다. 이미 배정된 요청은 기존 백엔드에서 마친다.
 
+### 백엔드 헬스 관리
+
+워커는 `transport.health_interval_ms` 간격으로 백엔드를 확인한다. `health_path`를 설정하면 지정한 경로에 GET을 보내고 응답 상태만 확인한다. 값이 비어 있으면 `/v1/models`에 본문 없는 HEAD를 보낸다. HEAD는 서버 도달 여부만 확인하므로 모델 로딩까지 확인할 백엔드에는 `health_path`를 지정한다.
+
+추론 중 `500`·`502`·`503`·`504`나 연결·응답 수신 오류를 관측하면 새 배정에서 그 백엔드를 제외한다. 원래 요청은 오류를 받는다. `cooldown_ms`가 지난 뒤 프로브가 성공하면 추론 한 건을 허용한다. 그 요청이 `2xx`로 끝나면 정상 용량을 복구한다.
+
+### 모델별 MCP 도구
+
+`apibond.json`과 같은 디렉터리에 공개 모델 ID로 파일을 둔다. 예를 들어 모델 `qwen36-35b`의 파일은 `qwen36-35b.json`이다. 파일명에 쓸 수 없는 ID나 기본 설정 파일과 이름이 겹치는 ID에는 `%` 뒤에 모델 ID의 UTF-8 SHA-256을 16진수 소문자로 붙인 `.json` 이름을 쓴다.
+
+```json
+{
+  "mcpServers": {
+    "project": { "command": "my-mcp-server", "args": ["--stdio"] },
+    "catalog": { "url": "http://127.0.0.1:9000/mcp" }
+  }
+}
+```
+
+`command`에는 실행 파일, `args`에는 인자, `env`에는 자식 프로세스용 환경 변수를 적는다. `cwd`의 기본값은 설정 디렉터리다. `url`은 Streamable HTTP 주소이며 `headers`로 인증 헤더를 지정한다. `"disabled": true`인 서버는 연결하지 않는다.
+
+게이트웨이는 파일 생성·수정·삭제를 감시하고 메모리의 프로필을 갱신한다. 요청 처리 중 파일을 읽지 않는다. 프로필이 있는 모델의 Chat Completions·Responses·Messages 요청에 도구를 추가한다. 모델이 MCP 도구를 선택하면 Apibond가 호출하고 결과를 돌려준다. 스트리밍 요청은 도구 호출 여부를 판단할 때까지 각 추론 라운드를 버퍼링하고 마지막 라운드의 SSE를 보낸다. 모델이 클라이언트 도구와 MCP 도구를 한 라운드에서 함께 선택하면 `409`를 반환한다.
+
 ## HTTP
 
-경로·헤더·오류 봉투는 원본 [api.md](https://github.com/hikaMaeng/apibond/blob/main/docs/api.md)와 같다. 더해진 것:
+OpenAI Chat·Responses·Embeddings·Files·Uploads·Audio·Images, Anthropic Messages·Files·Batches의 HTTP 경로를 중계한다. 각 백엔드는 멀티모달 처리와 해당 API의 내장 도구를 맡는다. 워커는 관측한 응답 ID, Chat 오디오 ID, 파일 ID, Claude 컨테이너 ID를 발급 백엔드에 연결한다. 워커 밖에서 만든 ID를 여러 백엔드 중 하나로 보내려면 기존 세션이나 `x-apibond-backend`를 쓴다.
+
+저장된 Chat·Files·Batches 목록은 여러 백엔드에서 읽어 합친다. `x-apibond-backend`를 붙인 목록은 지정한 백엔드의 응답이다. 다중 인바운드 키로 목록을 합칠 때는 요청 키로 소유권을 관측한 항목만 포함한다.
 
 * 응답 헤더 `x-apibond-session-id`: 요청에 세션이 없어 게이트웨이가 발급했을 때. 다음 요청에 그대로 보내면 같은 백엔드로 간다.
 * `GET /status`: 워커의 라우팅 상태 + `events.calls_per_server`.

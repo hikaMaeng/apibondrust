@@ -75,6 +75,5 @@ crates/apibond-harness/src/  procs/ configs/ accept/ bench/
 
 ## 타이머
 
-* 워커: 백엔드 탐침 루프(`health_path`·`queue_path`가 있을 때만, `health_interval_ms`), 상위 헤더 기한·본문 유휴 기한(설정 시), 용량·조각 대기의 호출 기한.
-* 게이트웨이: JSON 입력 유휴 기한, 답이 시작될 때까지의 한도(`call_deadline_ms`), 답의 조각 사이 유휴 한도(`answer_idle_ms`). 이벤트 쪽은 기한을 두지 않는다. 무엇을 잴지는 게이트웨이가 정한다(`answer` 모듈).
-* 폴링은 없다. 용량 대기와 조각 대기는 통지로 깨어난다.
+* 워커는 `health_interval_ms`마다 백엔드 헬스 및 큐 상태를 확인한다. 용량 대기와 조각 대기는 통지로 깨어난다. 헤더·본문·호출 기한은 워커 설정을 따른다.
+* 게이트웨이 타이머는 JSON 입력 유휴 시간과 응답 대기 시간(`call_deadline_ms`, `answer_idle_ms`)을 잰다. MCP 프로필은 파일 변경 알림이 오면 갱신한다. 알림 누락에 대비해 30초마다 다시 확인한다.

@@ -16,13 +16,20 @@ pub struct Backend {
     pub active: Arc<AtomicUsize>,
     /// The queue depth its `queue_path` reported last (0 without one).
     pub queue: Arc<AtomicUsize>,
-    /// Its `health_path` answered success last (true without one).
+    /// Whether the latest scheduled probe found the backend ready.
     pub ready: Arc<AtomicBool>,
-    cooldown: Arc<Mutex<Option<Instant>>>,
+    circuit: Arc<Mutex<Circuit>>,
     pub secret: Option<String>,
     pub headers: HeaderMap,
     /// Woken whenever capacity is given back (a waiting call tries again).
     pub(crate) freed: Arc<Notify>,
+}
+
+enum Circuit {
+    Ready,
+    Cooling(Instant),
+    TrialAvailable,
+    Trial(u64),
 }
 
 impl Backend {
@@ -36,22 +43,43 @@ impl Backend {
         });
         let same_probe = same_target.filter(|old| old.config.apis.first() == config.apis.first());
         let queue = same_probe.filter(|old| old.config.queue_path == config.queue_path).map_or_else(|| Arc::new(AtomicUsize::new(0)), |old| old.queue.clone());
-        let ready = same_probe.filter(|old| old.config.health_path == config.health_path).map_or_else(|| Arc::new(AtomicBool::new(config.health_path.is_none())), |old| old.ready.clone());
-        let cooldown = same_target.map_or_else(|| Arc::new(Mutex::new(None)), |old| old.cooldown.clone());
+        let same_health = same_probe.filter(|old| old.config.health_path == config.health_path);
+        let ready = same_health.map_or_else(|| Arc::new(AtomicBool::new(config.health_path.is_none())), |old| old.ready.clone());
+        let circuit = same_health.map_or_else(|| Arc::new(Mutex::new(Circuit::Ready)), |old| old.circuit.clone());
         let identity = same_target.map_or_else(super::next_identity, |old| old.identity);
-        Backend { id, identity, config, active, queue, ready, cooldown, secret, headers, freed }
+        Backend { id, identity, config, active, queue, ready, circuit, secret, headers, freed }
     }
 
     pub fn available(&self) -> bool {
-        self.ready.load(Ordering::Relaxed) && self.cooldown.lock().is_none_or(|t| t <= Instant::now())
+        self.ready.load(Ordering::Relaxed) && matches!(*self.circuit.lock(), Circuit::Ready | Circuit::TrialAvailable)
     }
 
-    pub fn failed_connect(&self) {
-        *self.cooldown.lock() = Some(Instant::now() + Duration::from_millis(self.config.cooldown_ms));
+    pub(crate) fn record_probe(&self, ready: bool, started: Instant) {
+        let mut circuit = self.circuit.lock();
+        let was_ready = self.ready.swap(ready, Ordering::Relaxed);
+        let can_retry = ready && matches!(*circuit, Circuit::Cooling(until) if started >= until);
+        if can_retry {
+            *circuit = Circuit::TrialAvailable;
+        }
+        if ready && (!was_ready || can_retry) {
+            self.freed.notify_waiters();
+        }
     }
 
     pub(crate) fn reserve(self: &Arc<Self>) -> Option<BackendGuard> {
-        self.active.fetch_update(Ordering::AcqRel, Ordering::Relaxed, |n| (n < self.config.capacity).then_some(n + 1)).ok().map(|_| BackendGuard(self.clone()))
+        let mut circuit = self.circuit.lock();
+        if !self.ready.load(Ordering::Relaxed) || !matches!(*circuit, Circuit::Ready | Circuit::TrialAvailable) {
+            return None;
+        }
+        self.active.fetch_update(Ordering::AcqRel, Ordering::Relaxed, |n| (n < self.config.capacity).then_some(n + 1)).ok()?;
+        let trial = if matches!(*circuit, Circuit::TrialAvailable) {
+            let id = super::next_identity();
+            *circuit = Circuit::Trial(id);
+            Some(id)
+        } else {
+            None
+        };
+        Some(BackendGuard { backend: self.clone(), trial })
     }
 
     pub fn url(&self, path_query: &str) -> String {
@@ -77,11 +105,43 @@ impl Backend {
 }
 
 /// One reserved unit of a backend's capacity; given back on drop.
-pub struct BackendGuard(Arc<Backend>);
+pub struct BackendGuard {
+    backend: Arc<Backend>,
+    trial: Option<u64>,
+}
+
+impl BackendGuard {
+    pub(crate) fn observe_status(&self, status: reqwest::StatusCode) {
+        if matches!(status.as_u16(), 500 | 502 | 503 | 504) {
+            self.failed();
+        }
+    }
+
+    pub(crate) fn failed(&self) {
+        let now = Instant::now();
+        let retry_at = now.checked_add(Duration::from_millis(self.backend.config.cooldown_ms)).unwrap_or(now);
+        *self.backend.circuit.lock() = Circuit::Cooling(retry_at);
+    }
+
+    pub(crate) fn succeeded(&self) {
+        if let Some(trial) = self.trial {
+            let mut circuit = self.backend.circuit.lock();
+            if matches!(*circuit, Circuit::Trial(id) if id == trial) {
+                *circuit = Circuit::Ready;
+            }
+        }
+    }
+}
 
 impl Drop for BackendGuard {
     fn drop(&mut self) {
-        self.0.active.fetch_sub(1, Ordering::AcqRel);
-        self.0.freed.notify_waiters();
+        if let Some(trial) = self.trial {
+            let mut circuit = self.backend.circuit.lock();
+            if matches!(*circuit, Circuit::Trial(id) if id == trial) {
+                *circuit = Circuit::TrialAvailable;
+            }
+        }
+        self.backend.active.fetch_sub(1, Ordering::AcqRel);
+        self.backend.freed.notify_waiters();
     }
 }

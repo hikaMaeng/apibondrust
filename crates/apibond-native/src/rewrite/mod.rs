@@ -5,12 +5,19 @@ use bytes::Bytes;
 use std::ops::Range;
 
 pub fn body_segments(body: Bytes, span: Option<Range<usize>>, model: &str) -> Vec<Bytes> {
-    if let Some(span) = span {
-        let replacement = serde_json::to_vec(model).expect("string JSON is infallible");
+    replace_segments(body, span, json_model(model))
+}
+
+pub fn json_model(model: &str) -> Bytes {
+    Bytes::from(serde_json::to_vec(model).expect("string JSON is infallible"))
+}
+
+pub fn replace_segments(body: Bytes, span: Option<Range<usize>>, replacement: Bytes) -> Vec<Bytes> {
+    if let Some(span) = span.filter(|span| span.start <= span.end && span.end <= body.len()) {
         if body[span.clone()] == replacement {
             return vec![body];
         }
-        vec![body.slice(..span.start), Bytes::from(replacement), body.slice(span.end..)]
+        vec![body.slice(..span.start), replacement, body.slice(span.end..)]
     } else {
         vec![body]
     }
@@ -27,8 +34,12 @@ pub enum Piece {
 
 /// The rewrite of a body of `len` bytes, as ranges to copy and bytes to insert.
 pub fn plan(len: usize, span: Option<Range<usize>>, model: &str) -> Vec<Piece> {
+    replace_plan(len, span, json_model(model))
+}
+
+pub fn replace_plan(len: usize, span: Option<Range<usize>>, replacement: Bytes) -> Vec<Piece> {
     match span.filter(|span| span.start <= span.end && span.end <= len) {
-        Some(span) => vec![Piece::Original(0..span.start), Piece::Insert(Bytes::from(serde_json::to_vec(model).expect("string JSON is infallible"))), Piece::Original(span.end..len)],
+        Some(span) => vec![Piece::Original(0..span.start), Piece::Insert(replacement), Piece::Original(span.end..len)],
         None => vec![Piece::Original(0..len)],
     }
 }

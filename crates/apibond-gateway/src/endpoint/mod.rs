@@ -12,6 +12,8 @@ pub struct Endpoint {
     /// The body is JSON to inspect.
     pub json: bool,
     pub upload: bool,
+    pub multipart_model: bool,
+    pub model_optional: bool,
     /// The response creates state whose id is recorded.
     pub observe: bool,
     pub raw_allowed: bool,
@@ -21,57 +23,124 @@ pub struct Endpoint {
 
 pub fn endpoint(method: &Method, path: &str, headers: &HeaderMap) -> Result<Endpoint, ApiError> {
     let post = *method == Method::POST;
-    let base = Endpoint { api: Api::Openai, json: post, upload: false, observe: false, raw_allowed: false, opaque_url: false };
-    if path == "/v1/chat/completions" && post {
-        return Ok(Endpoint { raw_allowed: true, ..base });
+    let get = *method == Method::GET;
+    let delete = *method == Method::DELETE;
+    let base = Endpoint { api: Api::Openai, json: post, upload: false, multipart_model: false, model_optional: false, observe: false, raw_allowed: false, opaque_url: false };
+    let resource = Endpoint { json: false, model_optional: true, opaque_url: true, ..base };
+    let collection = Endpoint { json: false, model_optional: true, ..base };
+    if path == "/v1/chat/completions" {
+        if post {
+            return Ok(Endpoint { raw_allowed: true, observe: true, ..base });
+        }
+        if get {
+            return Ok(collection);
+        }
+    }
+    if let Some(rest) = path.strip_prefix("/v1/chat/completions/") {
+        match rest.split('/').collect::<Vec<_>>().as_slice() {
+            [_] if get || post || delete => return Ok(Endpoint { json: post, ..resource }),
+            [_, "messages"] if get => return Ok(resource),
+            _ => {}
+        }
     }
     if path == "/v1/embeddings" && post {
         return Ok(Endpoint { api: Api::Embeddings, ..base });
     }
     if matches!(path, "/v1/messages" | "/v1/messages/count_tokens") && post {
-        return Ok(Endpoint { api: Api::Anthropic, raw_allowed: path == "/v1/messages", ..base });
+        return Ok(Endpoint { api: Api::Anthropic, raw_allowed: path == "/v1/messages", observe: path == "/v1/messages", ..base });
+    }
+    if path == "/v1/messages/batches" && (post || get) {
+        return Ok(Endpoint { api: Api::Anthropic, json: post, observe: post, ..collection });
+    }
+    if let Some(rest) = path.strip_prefix("/v1/messages/batches/") {
+        match rest.split('/').collect::<Vec<_>>().as_slice() {
+            [_] if get || delete => return Ok(Endpoint { api: Api::Anthropic, ..resource }),
+            [_, "results"] if get => return Ok(Endpoint { api: Api::Anthropic, ..resource }),
+            [_, "cancel"] if post => return Ok(Endpoint { api: Api::Anthropic, ..resource }),
+            _ => {}
+        }
     }
     if path == "/v1/responses" && post {
-        return Ok(Endpoint { api: Api::Responses, observe: true, ..base });
+        return Ok(Endpoint { api: Api::Responses, model_optional: true, observe: true, ..base });
     }
     if matches!(path, "/v1/responses/compact" | "/v1/responses/input_tokens") && post {
-        return Ok(Endpoint { api: Api::Responses, ..base });
+        return Ok(Endpoint { api: Api::Responses, model_optional: path.ends_with("/input_tokens"), ..base });
     }
     if let Some(rest) = path.strip_prefix("/v1/responses/") {
-        let bits = rest.split('/').collect::<Vec<_>>();
-        if (bits.len() == 1 && matches!(*method, Method::GET | Method::DELETE)) || (bits.len() == 2 && ((bits[1] == "input_items" && *method == Method::GET) || (bits[1] == "cancel" && post))) {
-            return Ok(Endpoint { api: Api::Responses, json: false, opaque_url: true, ..base });
+        match rest.split('/').collect::<Vec<_>>().as_slice() {
+            [_] if get || delete => return Ok(Endpoint { api: Api::Responses, ..resource }),
+            [_, "input_items"] if get => return Ok(Endpoint { api: Api::Responses, ..resource }),
+            [_, "cancel"] if post => return Ok(Endpoint { api: Api::Responses, ..resource }),
+            _ => {}
+        }
+    }
+    if path == "/v1/conversations" && post {
+        return Ok(Endpoint { api: Api::Responses, model_optional: true, observe: true, ..base });
+    }
+    if let Some(rest) = path.strip_prefix("/v1/conversations/") {
+        match rest.split('/').collect::<Vec<_>>().as_slice() {
+            [_] if get || post || delete => return Ok(Endpoint { api: Api::Responses, json: post, ..resource }),
+            [_, "items"] if get || post => return Ok(Endpoint { api: Api::Responses, json: post, observe: post, ..resource }),
+            [_, "items", id] if (get || delete) && !id.is_empty() && valid_resource(id) => return Ok(Endpoint { api: Api::Responses, ..resource }),
+            _ => {}
+        }
+    }
+    if path == "/v1/uploads" && post {
+        return Ok(Endpoint { model_optional: true, observe: true, ..base });
+    }
+    if let Some(rest) = path.strip_prefix("/v1/uploads/") {
+        match rest.split('/').collect::<Vec<_>>().as_slice() {
+            [_, "parts"] if post => return Ok(Endpoint { upload: true, observe: true, ..resource }),
+            [_, "complete"] if post => return Ok(Endpoint { json: true, observe: true, ..resource }),
+            [_, "cancel"] if post => return Ok(resource),
+            _ => {}
         }
     }
     if path == "/v1/files" || path.starts_with("/v1/files/") {
         let explicit = header(headers, "x-apibond-api")?;
         let anth = headers.contains_key("anthropic-version") || headers.contains_key("anthropic-beta");
         let api = match (explicit.as_deref(), anth) {
-            (Some("openai"), false) => Api::Openai,
+            (Some("openai") | None, false) => Api::Openai,
             (Some("anthropic"), _) | (None, true) => Api::Anthropic,
-            _ => return Err(failure(400, "files require x-apibond-api: openai|anthropic; conflicting native headers are not allowed")),
+            _ => return Err(failure(400, "invalid x-apibond-api or conflicting provider headers")),
         };
         let rest = path.strip_prefix("/v1/files/");
         let valid = if let Some(rest) = rest {
-            let bits = rest.split('/').collect::<Vec<_>>();
-            (bits.len() == 1 && matches!(*method, Method::GET | Method::DELETE)) || (bits.len() == 2 && bits[1] == "content" && *method == Method::GET)
+            match rest.split('/').collect::<Vec<_>>().as_slice() {
+                [_] => get || delete,
+                [_, "content"] => get,
+                _ => false,
+            }
         } else {
-            post || *method == Method::GET
+            post || get
         };
         if valid {
-            return Ok(Endpoint { api, json: false, upload: post, observe: post, raw_allowed: false, opaque_url: rest.is_some() });
+            return Ok(Endpoint { api, upload: post, observe: post, opaque_url: rest.is_some(), ..collection });
         }
+    }
+    if post && matches!(path, "/v1/completions" | "/v1/audio/speech" | "/v1/images/generations") {
+        return Ok(Endpoint { model_optional: path == "/v1/images/generations", ..base });
+    }
+    if post && matches!(path, "/v1/audio/transcriptions" | "/v1/audio/translations" | "/v1/images/edits" | "/v1/images/variations") {
+        // Image edits also accept JSON for references to existing images.
+        if path == "/v1/images/edits"
+            && headers.get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|v| v.split(';').next().is_some_and(|t| t.trim().eq_ignore_ascii_case("application/json")))
+        {
+            return Ok(Endpoint { model_optional: true, ..base });
+        }
+        return Ok(Endpoint { upload: true, multipart_model: true, model_optional: path.starts_with("/v1/images/"), ..collection });
     }
     Err(failure(404, "unsupported API path or method"))
 }
 
-/// The resource id of an opaque URL, checked so it cannot normalise outside the API.
+fn valid_resource(id: &str) -> bool {
+    !id.is_empty() && apibond_config::valid_id(id).is_ok() && id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
+/// The first resource segment follows a collection, except for nested Chat and Batches.
 pub fn resource_id(path: &str) -> Result<String, ApiError> {
-    let id = path.split('/').nth(3).filter(|s| !s.is_empty()).ok_or_else(|| failure(400, "missing resource ID"))?;
-    apibond_config::valid_id(id).map_err(|e| failure(400, e))?;
-    if !id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')) {
-        return Err(failure(400, "resource IDs must be ASCII letters, digits, underscore or hyphen"));
-    }
+    let index = if path.starts_with("/v1/chat/completions/") || path.starts_with("/v1/messages/batches/") { 4 } else { 3 };
+    let id = path.split('/').nth(index).filter(|s| valid_resource(s)).ok_or_else(|| failure(400, "invalid resource ID"))?;
     Ok(id.to_owned())
 }
 
@@ -86,7 +155,7 @@ mod tests {
         assert!(endpoint(&Method::POST, "/v1/responses", &h).unwrap().observe);
         assert!(endpoint(&Method::GET, "/v1/responses/resp_1/input_items", &h).unwrap().opaque_url);
         assert_eq!(endpoint(&Method::GET, "/v1/embeddings", &h).unwrap_err().status, 404);
-        assert_eq!(endpoint(&Method::GET, "/v1/files", &h).unwrap_err().status, 400);
+        assert_eq!(endpoint(&Method::GET, "/v1/files", &h).unwrap().api, Api::Openai);
         for bad in ["/v1/responses/..", "/v1/responses/%2e%2e", "/v1/responses/a%5cb"] {
             assert_eq!(resource_id(bad).unwrap_err().status, 400, "{bad}");
         }

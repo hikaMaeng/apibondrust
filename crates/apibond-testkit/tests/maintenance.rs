@@ -7,6 +7,99 @@ use serde_json::json;
 use std::sync::atomic::Ordering;
 use support::{Fixture, wait_for};
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn automatic_probe_and_passive_failure_recover_without_replaying_requests() {
+    use apibond_testkit::{serve::serve, stack::Stack};
+    use axum::{
+        Router,
+        http::StatusCode,
+        routing::{head, post},
+    };
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicU16, AtomicUsize},
+        },
+        time::Duration,
+    };
+    use tokio::sync::Semaphore;
+
+    let readiness = Arc::new(AtomicU16::new(204));
+    let inference = Arc::new(AtomicU16::new(400));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let permits = Arc::new(Semaphore::new(0));
+    let primary = serve(
+        Router::new()
+            .route(
+                "/v1/models",
+                head({
+                    let readiness = readiness.clone();
+                    move || async move { StatusCode::from_u16(readiness.load(Ordering::Relaxed)).unwrap() }
+                }),
+            )
+            .route(
+                "/v1/chat/completions",
+                post({
+                    let (calls, inference, permits) = (calls.clone(), inference.clone(), permits.clone());
+                    move || async move {
+                        let mode = inference.load(Ordering::Relaxed);
+                        calls.fetch_add(1, Ordering::Relaxed);
+                        if mode == 200 {
+                            permits.acquire().await.unwrap().forget();
+                        }
+                        StatusCode::from_u16(mode).unwrap()
+                    }
+                }),
+            ),
+    )
+    .await;
+    let fallback = serve(Router::new().route("/v1/chat/completions", post(|| async { StatusCode::OK }))).await;
+    let mut config = support::config(&primary.url, &fallback.url);
+    config.transport.health_interval_ms = 10;
+    config.backends.get_mut("server-a").unwrap().cooldown_ms = 300;
+    let stack = Stack::start(config, Default::default(), 1).await;
+    let routing = stack.worker.routing.snapshot();
+    let post = || stack.post("/v1/chat/completions", json!({"model":"bonded-model"}));
+    let pinned = || post().header("x-apibond-backend", "server-a");
+
+    assert_eq!(pinned().send().await.unwrap().status(), 400);
+    assert!(routing.backends[0].available());
+
+    inference.store(503, Ordering::Relaxed);
+    let unavailable = pinned().send().await.unwrap();
+    assert_eq!(unavailable.status(), 503);
+    assert_eq!(unavailable.headers()["x-apibond-backend"], "server-a");
+    assert!(!routing.backends[0].available());
+    let routed = post().send().await.unwrap();
+    assert_eq!(routed.status(), 200);
+    assert_eq!(routed.headers()["x-apibond-backend"], "server-b");
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+
+    inference.store(200, Ordering::Relaxed);
+    wait_for(|| routing.backends[0].available()).await;
+    let trial = tokio::spawn(pinned().send());
+    wait_for(|| calls.load(Ordering::Relaxed) == 3).await;
+    assert_eq!(pinned().send().await.unwrap().status(), 503);
+    assert_eq!(calls.load(Ordering::Relaxed), 3);
+    permits.add_permits(1);
+    assert_eq!(tokio::time::timeout(Duration::from_secs(2), trial).await.unwrap().unwrap().unwrap().status(), 200);
+    wait_for(|| routing.backends[0].available()).await;
+
+    let first = tokio::spawn(pinned().send());
+    let second = tokio::spawn(pinned().send());
+    wait_for(|| calls.load(Ordering::Relaxed) == 5).await;
+    permits.add_permits(2);
+    assert_eq!(first.await.unwrap().unwrap().status(), 200);
+    assert_eq!(second.await.unwrap().unwrap().status(), 200);
+
+    readiness.store(503, Ordering::Relaxed);
+    wait_for(|| !routing.backends[0].available()).await;
+    assert_eq!(pinned().send().await.unwrap().status(), 503);
+    assert_eq!(calls.load(Ordering::Relaxed), 5);
+    readiness.store(404, Ordering::Relaxed);
+    wait_for(|| routing.backends[0].available()).await;
+}
+
 /// Original `failed_reassignment_preserves_affinity_when_the_owner_recovers`.
 /// The owner is down and the only other backend is full: the original
 /// answered 503; now the call waits (concept §5) and, when the owner's

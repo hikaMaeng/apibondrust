@@ -11,7 +11,7 @@
 //! * The client going away (a cancel) stops reading upstream at once.
 
 use crate::routing::{Routing, Scope, Selection};
-use apibond_native::probe::IdProbe;
+use apibond_native::probe::{IdProbe, Observe};
 use apibond_wire::names::FRAGMENT;
 use apibond_wire::{Fragment, Headers, Outcome, ResponseHead};
 use bytes::{Bytes, BytesMut};
@@ -24,6 +24,7 @@ use tokio::sync::Notify;
 /// What the relay needs besides the response.
 pub struct Relayed<'a> {
     pub cx: &'a Context,
+    pub run: [u8; 16],
     /// The request's channel: every fragment goes there.
     pub channel: Channel,
     pub routing: &'a Routing,
@@ -31,7 +32,7 @@ pub struct Relayed<'a> {
     pub scope: Scope,
     pub provider: &'static str,
     pub alias: &'a str,
-    pub observe: bool,
+    pub observe: Option<Observe>,
     pub cancel: &'a Notify,
     pub idle: Option<Duration>,
     pub inline_limit: usize,
@@ -61,7 +62,7 @@ impl Relayed<'_> {
         let headers: Headers = cleaned.iter().map(|(n, v)| (n.as_str().to_owned(), v.as_bytes().to_vec())).collect();
         let head = ResponseHead { status: status.as_u16(), backend: self.selection.backend.id.clone() };
         let inline = !sse && upstream.content_length().is_some_and(|n| n <= self.inline_limit as u64);
-        let mut probe = Probe { probe: IdProbe::new(sse), on: self.observe && status.is_success() };
+        let mut probe = self.observe.filter(|_| status.is_success() && upstream.headers().get("content-encoding").is_none_or(|v| v == "identity")).map(|observe| IdProbe::for_response(sse, observe));
         let mut input = upstream.bytes_stream();
         if inline {
             let mut body = BytesMut::new();
@@ -72,12 +73,15 @@ impl Relayed<'_> {
                         body.extend_from_slice(&chunk);
                     }
                     Next::End => return Outcome::Complete { head, headers, body: body.freeze() },
-                    Next::Failed(message) => return Outcome::fail(502, message),
+                    Next::Failed(message) => {
+                        self.selection.capacity.failed();
+                        return Outcome::fail(502, message);
+                    }
                     Next::Cancelled => return Outcome::Abort { fragments: 0, message: "cancelled by the client".into() },
                 }
             }
         }
-        if self.fragment(Fragment::head(0, &head, &headers)).await.is_err() {
+        if self.fragment(Fragment::head_for_run(self.run, 0, &head, &headers)).await.is_err() {
             return Outcome::Abort { fragments: 0, message: "the gateway's event connection changed during the response".into() };
         }
         let mut sent = 1u32;
@@ -85,7 +89,10 @@ impl Relayed<'_> {
             let first = match self.next(&mut input).await {
                 Next::Chunk(chunk) => chunk,
                 Next::End => return Outcome::End { fragments: sent },
-                Next::Failed(message) => return Outcome::Abort { fragments: sent, message },
+                Next::Failed(message) => {
+                    self.selection.capacity.failed();
+                    return Outcome::Abort { fragments: sent, message };
+                }
                 Next::Cancelled => return Outcome::Abort { fragments: sent, message: "cancelled by the client".into() },
             };
             // Merge what has already arrived; never wait to fill a fragment.
@@ -110,14 +117,17 @@ impl Relayed<'_> {
             self.observe_chunk(&mut probe, &buffer);
             while !buffer.is_empty() {
                 let piece = buffer.split_to(self.fragment_limit.min(buffer.len()));
-                if self.fragment(Fragment::body(sent, &piece)).await.is_err() {
+                if self.fragment(Fragment::body_for_run(self.run, sent, &piece)).await.is_err() {
                     return Outcome::Abort { fragments: sent, message: "the gateway's event connection changed during the response".into() };
                 }
                 sent += 1;
             }
             match ended {
                 Some(Ok(())) => return Outcome::End { fragments: sent },
-                Some(Err(message)) => return Outcome::Abort { fragments: sent, message },
+                Some(Err(message)) => {
+                    self.selection.capacity.failed();
+                    return Outcome::Abort { fragments: sent, message };
+                }
                 None => {}
             }
         }
@@ -145,17 +155,9 @@ impl Relayed<'_> {
         }
     }
 
-    fn observe_chunk(&self, probe: &mut Probe, chunk: &[u8]) {
-        if probe.on
-            && let Some(id) = probe.probe.feed(chunk)
-        {
-            self.routing.remember(self.scope, self.provider, id, self.alias, self.selection.backend_index);
-            probe.on = false;
+    fn observe_chunk(&self, probe: &mut Option<IdProbe>, chunk: &[u8]) {
+        if let Some(probe) = probe {
+            probe.visit(chunk, |id| self.routing.remember(self.scope, self.provider, id, self.alias, self.selection.backend_index));
         }
     }
-}
-
-struct Probe {
-    probe: IdProbe,
-    on: bool,
 }

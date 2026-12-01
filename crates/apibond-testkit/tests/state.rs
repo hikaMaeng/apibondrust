@@ -145,7 +145,7 @@ async fn default_no_header_timeout_and_family_conflict() {
     let res = f.post("/v1/messages", json!({"model":"bonded-model"})).header("x-session-id", "family").send().await.unwrap();
     assert_eq!(res.status(), 409);
     let res = f.client().get(format!("{}/v1/files", f.url())).send().await.unwrap();
-    assert_eq!(res.status(), 400);
+    assert_eq!(res.status(), 200);
     let res = f.client().get(format!("{}/v1/files", f.url())).header("x-apibond-api", "openai").header("anthropic-version", "2023-06-01").send().await.unwrap();
     assert_eq!(res.status(), 400);
 }

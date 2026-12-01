@@ -12,3 +12,5 @@ pub mod headers;
 pub mod inspect;
 pub mod probe;
 pub mod rewrite;
+
+pub mod multipart;

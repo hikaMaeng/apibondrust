@@ -17,3 +17,16 @@ impl Api {
         if self == Self::Anthropic { "anthropic" } else { "openai" }
     }
 }
+
+/// Features a model binding may advertise in addition to its HTTP API family.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Capability {
+    Tools,
+    ImageInput,
+    ImageOutput,
+    AudioInput,
+    AudioOutput,
+    FileInput,
+    StructuredOutput,
+}

@@ -26,6 +26,7 @@ pub mod auth;
 pub mod dispatch;
 pub mod endpoint;
 pub mod errors;
+mod mcp;
 pub mod models;
 pub mod session;
 
@@ -41,6 +42,7 @@ use ruvent_client::servers::{Server, ServerList};
 use ruvent_proxy::{Fanout, FanoutConfig, Upstream};
 use serde_json::json;
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::{Semaphore, watch};
 
@@ -55,6 +57,7 @@ pub struct Gateway {
     pub producer: Producer,
     /// One member per request in progress, subscribed to its channel.
     pub fanout: Fanout,
+    mcp: Option<mcp::Profiles>,
 }
 
 /// The caller's server list, followed (the fan-out keeps its own handle).
@@ -69,8 +72,22 @@ impl ServerList for Followed {
 impl Gateway {
     /// Starts the producer and the fan-out on every event server. Returns at once.
     pub fn start(config: Config, env: &dyn Env, connector: Arc<dyn Connector>, servers: &dyn ServerList, credential: impl Into<String>) -> Result<Arc<Gateway>, String> {
+        Self::start_inner(config, env, connector, servers, credential, None)
+    }
+
+    /// Starts the gateway with model MCP profiles beside its configuration file.
+    pub fn start_with_config_path(
+        config: Config, env: &dyn Env, connector: Arc<dyn Connector>, servers: &dyn ServerList, credential: impl Into<String>, path: &Path,
+    ) -> Result<Arc<Gateway>, String> {
+        Self::start_inner(config, env, connector, servers, credential, Some(path))
+    }
+
+    fn start_inner(
+        config: Config, env: &dyn Env, connector: Arc<dyn Connector>, servers: &dyn ServerList, credential: impl Into<String>, path: Option<&Path>,
+    ) -> Result<Arc<Gateway>, String> {
         config.validate_with(env)?;
         let keys = Keys::load(&config, env)?;
+        let mcp = path.map(|path| mcp::Profiles::start(path, config.models.keys().cloned())).transpose()?;
         let credential = credential.into();
         let producer = Producer::start(connector.clone(), servers, ProducerConfig { credential: credential.clone(), ..ProducerConfig::default() });
         // A client that falls `fragment_backlog` answer events behind is detached by the fan-out.
@@ -78,7 +95,7 @@ impl Gateway {
         let fanout = Fanout::start(fanout_config, Upstream::new(connector, Followed(servers.watch())).credential(credential));
         let requests = Arc::new(Semaphore::new(config.limits.max_open_requests));
         let buffer = Arc::new(Semaphore::new(config.limits.buffered_json_budget_bytes));
-        Ok(Arc::new(Gateway { config, keys, requests, buffer, producer, fanout }))
+        Ok(Arc::new(Gateway { config, keys, requests, buffer, producer, fanout, mcp }))
     }
 
     /// Event servers whose observation connection is up.
@@ -101,7 +118,11 @@ pub fn router_with_admin(gateway: Arc<Gateway>, admin: Option<apibond_config::Ad
 
 async fn handle(State(gw): State<Arc<Gateway>>, request: Request) -> Response {
     let path = request.uri().path().to_string();
-    let err_api = if path.starts_with("/v1/messages") || request.headers().get("x-apibond-api").is_some_and(|v| v == "anthropic") || request.headers().contains_key("anthropic-version") {
+    let err_api = if path.starts_with("/v1/messages")
+        || request.headers().get("x-apibond-api").is_some_and(|v| v == "anthropic")
+        || request.headers().contains_key("anthropic-version")
+        || request.headers().contains_key("anthropic-beta")
+    {
         Api::Anthropic
     } else {
         Api::Openai

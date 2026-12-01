@@ -9,8 +9,8 @@
 //! it is larger than one event may carry, a reference to a chunk series
 //! ([`BodyRef::Series`], see [`crate::part`]).
 
-use crate::Api;
 use crate::frame::{self, Headers, WireError};
+use crate::{Api, Capability};
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +22,13 @@ pub enum BodyRef {
     Inline,
     /// The body was sent as `count` parts of series `id`, `len` bytes in all.
     Series { id: String, count: u32, len: u64 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchModel {
+    pub alias: String,
+    pub span: (usize, usize),
+    pub capabilities: Vec<Capability>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +53,18 @@ pub struct CallHead {
     pub previous: Option<String>,
     pub files: Vec<String>,
     pub untracked_state: bool,
+    #[serde(default)]
+    pub state: Vec<String>,
+    #[serde(default)]
+    pub capabilities: Vec<Capability>,
+    #[serde(default)]
+    pub batch_models: Vec<BatchModel>,
+    #[serde(default)]
+    pub model_optional: bool,
+    #[serde(default)]
+    pub multipart_model: bool,
+    #[serde(default)]
+    pub answer_runs: bool,
     /// Byte range of the JSON `model` value in the body, for the rewrite.
     pub model_span: Option<(usize, usize)>,
     pub body: BodyRef,
@@ -84,6 +103,12 @@ mod tests {
             previous: None,
             files: vec!["file_a".into()],
             untracked_state: false,
+            state: vec![],
+            capabilities: vec![],
+            batch_models: vec![],
+            model_optional: false,
+            multipart_model: false,
+            answer_runs: true,
             model_span: Some((9, 23)),
             body: BodyRef::Series { id: "series-1".into(), count: 3, len: 10_000_000 },
             deadline_ms: 1000,

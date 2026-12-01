@@ -1,21 +1,17 @@
-//! Backend health and queue probes (the original maintenance loop).
-//!
-//! Only a backend configured with `health_path` or `queue_path` is probed,
-//! and the loop runs only when one is: probing a remote server's health has
-//! no event to wait for, so this is the one periodic timer of the worker
-//! (declared here, `transport.health_interval_ms`). Without probes there is
-//! no timer at all: idle sessions and owners are dropped lazily on use and
-//! by the LRU bounds ([`Routing::sweep`] also runs here when the loop exists).
+//! Bounded periodic backend health and queue probes.
 
-use crate::routing::{Routing, RoutingTable};
+use crate::routing::{Backend, Routing, RoutingTable};
 use axum::http::HeaderMap;
+use futures_util::{StreamExt, stream};
+use reqwest::{Method, Response, StatusCode, Url};
 use serde_json::Value;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 
-/// Waits for a configuration change when none of the backends have probes.
+const CONCURRENT_PROBES: usize = 8;
+
 pub fn spawn(table: &Arc<RoutingTable>, client: reqwest::Client) -> JoinHandle<()> {
     let weak = Arc::downgrade(table);
     let mut changes = table.changes();
@@ -24,51 +20,64 @@ pub fn spawn(table: &Arc<RoutingTable>, client: reqwest::Client) -> JoinHandle<(
             let Some(table) = weak.upgrade() else { break };
             let routing = table.snapshot();
             drop(table);
-            if routing.backends.iter().any(|b| b.config.health_path.is_some() || b.config.queue_path.is_some()) {
-                tokio::select! {
-                    result = changes.changed() => if result.is_err() { break },
-                    () = async {
-                        probe_all(&routing, &client).await;
+            tokio::select! {
+                result = changes.changed() => if result.is_err() { break },
+                () = async {
+                    probe_all(&routing, &client).await;
+                    if routing.backends.iter().any(|b| b.config.health_path.is_some() || b.config.queue_path.is_some()) {
                         routing.sweep();
-                        tokio::time::sleep(Duration::from_millis(routing.config.transport.health_interval_ms)).await;
-                    } => {}
-                }
-            } else if changes.changed().await.is_err() {
-                break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(routing.config.transport.health_interval_ms)).await;
+                } => {}
             }
         }
     })
 }
 
 async fn probe_all(routing: &Routing, client: &reqwest::Client) {
-    for backend in &routing.backends {
-        for (path, is_queue) in [(&backend.config.health_path, false), (&backend.config.queue_path, true)] {
-            let Some(path) = path else { continue };
-            let Ok(mut url) = reqwest::Url::parse(&backend.config.base_url) else { continue };
-            url.set_path(path);
-            let mut headers = HeaderMap::new();
-            backend.auth_headers(backend.config.apis[0], &mut headers);
-            let response = client.get(url).headers(headers).timeout(Duration::from_millis(routing.config.transport.health_timeout_ms)).send().await;
-            if is_queue {
-                let mut queue = 0;
-                if let Ok(res) = response
-                    && res.status().is_success()
-                    && res.content_length().is_some_and(|n| n <= 16384)
-                    && let Ok(bytes) = res.bytes().await
-                    && let Ok(v) = serde_json::from_slice::<Value>(&bytes)
-                    && let Some(n) = v.get("queue").and_then(Value::as_u64)
-                {
-                    queue = n.min(usize::MAX as u64 / 4) as usize;
-                }
-                backend.queue.store(queue, Ordering::Relaxed);
-            } else {
-                let ready = response.is_ok_and(|r| r.status().is_success());
-                let was = backend.ready.swap(ready, Ordering::Relaxed);
-                if ready && !was {
-                    // A backend came back: calls waiting for capacity may now go there.
-                    routing.capacity_changed();
-                }
-            }
+    let timeout = Duration::from_millis(routing.config.transport.health_timeout_ms);
+    stream::iter(routing.backends.iter().cloned()).map(|backend| probe_backend(backend, client, timeout)).buffer_unordered(CONCURRENT_PROBES).for_each(|()| async {}).await;
+}
+
+async fn probe_backend(backend: Arc<Backend>, client: &reqwest::Client, timeout: Duration) {
+    let started = Instant::now();
+    let path = backend.config.health_path.as_deref();
+    let response = probe(&backend, client, path, timeout).await;
+    let ready = response.is_some_and(|res| {
+        let status = res.status();
+        if path.is_some() {
+            status.is_success()
+        } else {
+            // A backend need not expose the models endpoint or implement HEAD.
+            !status.is_server_error() || status == StatusCode::NOT_IMPLEMENTED
         }
+    });
+    backend.record_probe(ready, started);
+    if let Some(path) = backend.config.queue_path.as_deref() {
+        let response = probe(&backend, client, Some(path), timeout).await;
+        let mut queue = 0;
+        if let Some(res) = response
+            && res.status().is_success()
+            && res.content_length().is_some_and(|n| n <= 16384)
+            && let Ok(bytes) = res.bytes().await
+            && let Ok(v) = serde_json::from_slice::<Value>(&bytes)
+            && let Some(n) = v.get("queue").and_then(Value::as_u64)
+        {
+            queue = n.min(usize::MAX as u64 / 4) as usize;
+        }
+        backend.queue.store(queue, Ordering::Relaxed);
     }
+}
+
+async fn probe(backend: &Backend, client: &reqwest::Client, path: Option<&str>, timeout: Duration) -> Option<Response> {
+    let (method, url) = if let Some(path) = path {
+        let mut url = Url::parse(&backend.config.base_url).ok()?;
+        url.set_path(path);
+        (Method::GET, url)
+    } else {
+        (Method::HEAD, Url::parse(&backend.url("/v1/models")).ok()?)
+    };
+    let mut headers = HeaderMap::new();
+    backend.auth_headers(backend.config.apis[0], &mut headers);
+    client.request(method, url).headers(headers).timeout(timeout).send().await.ok()
 }

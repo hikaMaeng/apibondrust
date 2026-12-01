@@ -1,31 +1,5 @@
-//! A request's channel to the HTTP response.
-//!
-//! Every request is a channel of its own, a UUIDv7 ([`open`]): the gateway
-//! subscribes it as one fan-out member, then registers the request on it;
-//! the worker answers on the same channel. Everything that arrives there is
-//! this request's answer, in the order the worker sent it. There is nothing
-//! to sort out; the gateway changes the protocol and writes.
-//!
-//! ```text
-//! first event = outcome Complete       → whole response
-//!             = outcome Fail           → apibond error envelope, its status
-//!             = fragment Head (seq 0)  → status and headers now, then body fragments 1.. in order,
-//!                                        ended by outcome End{n} (n checked) or Abort (connection cut)
-//! ```
-//!
-//! A gap in the fragment numbers or a count that does not match ends the body
-//! with an error: the client sees a cut response, never a silently shortened
-//! one. The answer ends — and the member is dropped, which lets the
-//! subscription go — when the outcome came, a limit passed, or the client
-//! left; a client that left also gets its call cancelled.
-//!
-//! **The gateway measures** (the event side sets no deadline and never waits):
-//!
-//! | what | limit | past it |
-//! | --- | --- | --- |
-//! | until the answer starts (queue, capacity, body parts) | `events.call_deadline_ms` | 504, cancel |
-//! | between two events once it started | `events.answer_idle_ms` | the body ends with an error, cancel |
-//! | events the client has not taken yet | `events.fragment_backlog` (the member's buffer) | the fan-out detaches the member; the body ends with an error, cancel |
+//! Assembles each HTTP answer on its request channel. Fragment sequence and
+//! terminal count determine when the proxy can write or finish the response.
 
 use crate::errors::{ApiError, failure};
 use apibond_config::Events;
@@ -38,21 +12,30 @@ use bytes::Bytes;
 use ruvent::{Channel, Envelope};
 use ruvent_client::producer::{Producer, Sent};
 use ruvent_proxy::{Fanout, Member};
+use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, mpsc};
+use tokio::time::Instant;
 
 /// How long the gateway waits for an answer.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub start: Duration,
     pub idle: Option<Duration>,
+    backlog: usize,
+    pending_bytes: usize,
 }
 
 impl Limits {
     pub fn of(events: &Events) -> Limits {
-        Limits { start: Duration::from_millis(events.call_deadline_ms), idle: events.answer_idle_ms.map(Duration::from_millis) }
+        Limits {
+            start: Duration::from_millis(events.call_deadline_ms),
+            idle: events.answer_idle_ms.map(Duration::from_millis),
+            backlog: events.fragment_backlog,
+            pending_bytes: events.fragment_bytes.saturating_mul(events.fragment_backlog).min(64 * 1024 * 1024),
+        }
     }
 }
 
@@ -61,6 +44,7 @@ pub struct Answer {
     pub channel: Channel,
     _member: Member,
     events: mpsc::Receiver<Arc<Envelope>>,
+    run: Option<[u8; 16]>,
 }
 
 /// A fresh request channel, subscribed before the request is registered on it.
@@ -69,7 +53,7 @@ pub async fn open(fanout: &Fanout) -> Result<Answer, ApiError> {
     let unavailable = |e: ruvent_proxy::SubscribeError| failure(503, format!("event servers unavailable: {e}"));
     let (member, events) = fanout.attach().await.map_err(unavailable)?;
     member.subscribe(channel).await.map_err(unavailable)?;
-    Ok(Answer { channel, _member: member, events })
+    Ok(Answer { channel, _member: member, events, run: None })
 }
 
 /// What reading the request's channel gave.
@@ -101,9 +85,13 @@ impl Answer {
             None => self.events.recv().await,
         };
         let Some(event) = event else { return Next::Ended };
+        let Ok((run, payload)) = apibond_wire::answer_run(&event.payload) else { return Next::Garbled };
+        if matches!(event.event_type, FRAGMENT | OUTCOME) && *self.run.get_or_insert(run) != run {
+            return Next::Garbled;
+        }
         match event.event_type {
-            FRAGMENT => Fragment::decode(&event.payload).map_or(Next::Garbled, Next::Fragment),
-            OUTCOME => Outcome::decode(&event.payload).map_or(Next::Garbled, Next::Outcome),
+            FRAGMENT => Fragment::decode(&payload).map_or(Next::Garbled, Next::Fragment),
+            OUTCOME => Outcome::decode(&payload).map_or(Next::Garbled, Next::Outcome),
             _ => Next::Garbled,
         }
     }
@@ -179,80 +167,147 @@ fn head_response(head: &ResponseHead, headers: &Headers, extra: &Extra, body: Bo
     Ok(response)
 }
 
-const LOST: &str = "the response head was lost in transit (request was not replayed)";
+const LOST: &str = "response fragments were missing or inconsistent";
 
-/// The answer as an HTTP response.
-pub async fn answer(mut answer: Answer, mut guard: CancelGuard, permit: OwnedSemaphorePermit, extra: Extra, limits: Limits) -> Result<Response, ApiError> {
-    // Past a limit, or with the stream gone, the guard's drop cancels the call.
-    match answer.next(Some(limits.start)).await {
-        Next::Quiet => Err(failure(504, "no answer within the call deadline")),
-        Next::Ended => Err(failure(502, "the answer stream ended before the answer started")),
-        Next::Garbled => Err(failure(502, LOST)),
-        Next::Outcome(outcome) => {
-            guard.finish();
-            match outcome {
-                Outcome::Complete { head, headers, body } => {
-                    drop(permit);
-                    head_response(&head, &headers, &extra, Body::from(body))
-                }
-                Outcome::Fail { status, message } => Err(ApiError::new(status, message)),
-                Outcome::Status(json) => {
-                    let mut response = Response::new(Body::from(json));
-                    response.headers_mut().insert("content-type", HeaderValue::from_static("application/json"));
-                    Ok(response)
-                }
-                Outcome::Abort { message, .. } => Err(failure(502, message)),
-                Outcome::End { .. } => Err(failure(502, LOST)),
-            }
+#[derive(Default)]
+struct Assembly {
+    pending: BTreeMap<u32, Bytes>,
+    bytes: usize,
+    terminal: Option<Terminal>,
+}
+
+#[derive(PartialEq, Eq)]
+struct Terminal {
+    fragments: u32,
+    error: Option<String>,
+}
+
+impl Assembly {
+    fn insert(&mut self, seq: u32, bytes: Bytes, expected: u32, limits: Limits) -> Result<(), &'static str> {
+        if seq == 0 || self.terminal.as_ref().is_some_and(|terminal| seq >= terminal.fragments) {
+            return Err(LOST);
         }
-        Next::Fragment(Fragment::Head { seq: 0, head, headers }) => {
-            let body = Body::from_stream(body_stream(answer, guard, permit, limits));
-            head_response(&head, &headers, &extra, body)
+        if seq < expected {
+            return Ok(());
         }
-        Next::Fragment(_) => Err(failure(502, LOST)),
+        if let Some(previous) = self.pending.get(&seq) {
+            return if previous == &bytes { Ok(()) } else { Err(LOST) };
+        }
+        if seq != expected && (self.pending.len() >= limits.backlog || self.bytes.saturating_add(bytes.len()) > limits.pending_bytes) {
+            return Err("out-of-order response exceeded the gateway buffer");
+        }
+        self.bytes += bytes.len();
+        self.pending.insert(seq, bytes);
+        Ok(())
+    }
+
+    fn take(&mut self, seq: u32) -> Option<Bytes> {
+        let bytes = self.pending.remove(&seq)?;
+        self.bytes -= bytes.len();
+        Some(bytes)
+    }
+
+    fn set_terminal(&mut self, fragments: u32, error: Option<String>, expected: u32) -> Result<(), &'static str> {
+        let terminal = Terminal { fragments, error };
+        if fragments < expected || self.terminal.as_ref().is_some_and(|previous| previous != &terminal) || self.pending.last_key_value().is_some_and(|(&seq, _)| seq >= fragments) {
+            return Err(LOST);
+        }
+        self.terminal = Some(terminal);
+        Ok(())
     }
 }
 
-/// The body: each body fragment is written as it arrives. The stream is
-/// read only as fast as the client takes it, so a client that falls
-/// `fragment_backlog` events behind is detached by the fan-out. A client
-/// that leaves drops the stream, and with it the member and the guard.
-fn body_stream(mut answer: Answer, mut guard: CancelGuard, permit: OwnedSemaphorePermit, limits: Limits) -> impl futures_util::Stream<Item = Result<Bytes, io::Error>> + Send + 'static {
+/// The answer as an HTTP response.
+pub async fn answer(mut answer: Answer, mut guard: CancelGuard, permit: impl Into<Option<OwnedSemaphorePermit>>, extra: Extra, limits: Limits) -> Result<Response, ApiError> {
+    let permit = permit.into();
+    let deadline = Instant::now() + limits.start;
+    let mut parts = Assembly::default();
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(failure(504, "no answer within the call deadline"));
+        }
+        match answer.next(Some(remaining)).await {
+            Next::Quiet => return Err(failure(504, "no answer within the call deadline")),
+            Next::Ended | Next::Garbled => return Err(failure(502, LOST)),
+            Next::Fragment(Fragment::Body { seq, bytes }) => parts.insert(seq, bytes, 0, limits).map_err(|message| failure(502, message))?,
+            Next::Outcome(Outcome::End { fragments }) => parts.set_terminal(fragments, None, 1).map_err(|message| failure(502, message))?,
+            Next::Fragment(Fragment::Head { seq: 0, head, headers }) => {
+                let body = Body::from_stream(body_stream(answer, guard, permit, limits, parts, (head.clone(), headers.clone())));
+                return head_response(&head, &headers, &extra, body);
+            }
+            Next::Outcome(Outcome::Abort { fragments: 0, message }) if parts.pending.is_empty() && parts.terminal.is_none() => {
+                guard.finish();
+                return Err(failure(502, message));
+            }
+            Next::Outcome(Outcome::Abort { fragments, message }) => parts.set_terminal(fragments, Some(message), 1).map_err(|message| failure(502, message))?,
+            Next::Outcome(outcome) if parts.pending.is_empty() && parts.terminal.is_none() => {
+                guard.finish();
+                return match outcome {
+                    Outcome::Complete { head, headers, body } => head_response(&head, &headers, &extra, Body::from(body)),
+                    Outcome::Fail { status, message } => Err(ApiError::new(status, message)),
+                    Outcome::Status(json) => {
+                        let mut response = Response::new(Body::from(json));
+                        response.headers_mut().insert("content-type", HeaderValue::from_static("application/json"));
+                        Ok(response)
+                    }
+                    _ => Err(failure(502, LOST)),
+                };
+            }
+            _ => return Err(failure(502, LOST)),
+        }
+    }
+}
+
+fn body_stream(
+    mut answer: Answer,
+    mut guard: CancelGuard,
+    permit: Option<OwnedSemaphorePermit>,
+    limits: Limits,
+    mut parts: Assembly,
+    head: (ResponseHead, Headers),
+) -> impl futures_util::Stream<Item = Result<Bytes, io::Error>> + Send + 'static {
     async_stream::stream! {
         let _permit = permit;
         let mut expected = 1u32;
+        let mut gap_deadline: Option<Instant> = None;
         loop {
-            match answer.next(limits.idle).await {
-                Next::Fragment(Fragment::Body { seq, bytes }) if seq == expected => {
-                    expected += 1;
-                    yield Ok(bytes);
-                }
-                Next::Outcome(Outcome::End { fragments }) if fragments == expected => {
-                    guard.finish();
+            if let Some(bytes) = parts.take(expected) {
+                let Some(next) = expected.checked_add(1) else {
+                    yield Err(io::Error::other(LOST));
                     break;
-                }
-                Next::Outcome(Outcome::Abort { message, .. }) => {
-                    guard.finish();
+                };
+                expected = next;
+                gap_deadline = None;
+                yield Ok(bytes);
+                continue;
+            }
+            if parts.terminal.as_ref().is_some_and(|terminal| terminal.fragments == expected) {
+                guard.finish();
+                if let Some(message) = parts.terminal.take().and_then(|terminal| terminal.error) {
                     yield Err(io::Error::other(message));
-                    break;
                 }
-                Next::Outcome(_) => {
-                    guard.finish();
-                    yield Err(io::Error::other("response fragments were lost in transit"));
-                    break;
-                }
-                Next::Quiet => {
-                    yield Err(io::Error::other("the answer was idle past events.answer_idle_ms"));
-                    break;
-                }
-                Next::Ended => {
-                    yield Err(io::Error::other("the answer stream ended before its result (the client fell events.fragment_backlog events behind, or the event connection was lost)"));
-                    break;
-                }
-                Next::Fragment(_) | Next::Garbled => {
-                    yield Err(io::Error::other("response fragments were lost in transit"));
-                    break;
-                }
+                break;
+            }
+            if parts.terminal.is_some() || !parts.pending.is_empty() {
+                gap_deadline.get_or_insert_with(|| Instant::now() + limits.idle.unwrap_or(limits.start));
+            }
+            let timeout = gap_deadline.map(|t| t.saturating_duration_since(Instant::now())).or(limits.idle);
+            if timeout.is_some_and(|time| time.is_zero()) {
+                yield Err(io::Error::other(LOST));
+                break;
+            }
+            let result = match answer.next(timeout).await {
+                Next::Fragment(Fragment::Body { seq, bytes }) => parts.insert(seq, bytes, expected, limits),
+                Next::Fragment(Fragment::Head { seq: 0, head: duplicate, headers }) if duplicate == head.0 && headers == head.1 => Ok(()),
+                Next::Outcome(Outcome::End { fragments }) => parts.set_terminal(fragments, None, expected),
+                Next::Outcome(Outcome::Abort { fragments, message }) => parts.set_terminal(fragments, Some(message), expected),
+                Next::Quiet if gap_deadline.is_none() => Err("the answer was idle past events.answer_idle_ms"),
+                _ => Err(LOST),
+            };
+            if let Err(message) = result {
+                yield Err(io::Error::other(message));
+                break;
             }
         }
     }

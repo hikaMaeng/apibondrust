@@ -1,7 +1,7 @@
 //! A streamed piece of an answer: a dispatch event of type
 //! [`crate::names::FRAGMENT`] on the request's channel, sent by the
 //! worker on its work connection while it relays (`Context::emit_now`). The
-//! result follows on the same connection, so they arrive in the order sent.
+//! gateway assembles fragments by sequence number.
 //!
 //! ```text
 //! [tag u8][seq u32 LE][rest]
@@ -9,9 +9,7 @@
 //! tag 2: rest is body bytes
 //! ```
 //!
-//! `seq` counts fragments from 0 (the head). A gap means a fragment was lost
-//! (an event connection broke meanwhile: dispatch reaches only who is
-//! subscribed at that instant).
+//! `seq` counts fragments from 0 (the head). Gaps may be filled by later arrivals.
 
 use crate::frame::{self, Headers, WireError};
 use crate::outcome::ResponseHead;
@@ -34,8 +32,12 @@ impl Fragment {
     }
 
     pub fn head(seq: u32, head: &ResponseHead, headers: &Headers) -> Vec<u8> {
+        Self::head_for_run([0; 16], seq, head, headers)
+    }
+
+    pub fn head_for_run(run: [u8; 16], seq: u32, head: &ResponseHead, headers: &Headers) -> Vec<u8> {
         let frame = frame::encode(head, headers, b"");
-        let mut out = Vec::with_capacity(5 + frame.len());
+        let mut out = crate::answer_header(run, 5 + frame.len());
         out.push(HEAD);
         out.extend_from_slice(&seq.to_le_bytes());
         out.extend_from_slice(&frame);
@@ -43,7 +45,11 @@ impl Fragment {
     }
 
     pub fn body(seq: u32, bytes: &[u8]) -> Vec<u8> {
-        let mut out = Vec::with_capacity(5 + bytes.len());
+        Self::body_for_run([0; 16], seq, bytes)
+    }
+
+    pub fn body_for_run(run: [u8; 16], seq: u32, bytes: &[u8]) -> Vec<u8> {
+        let mut out = crate::answer_header(run, 5 + bytes.len());
         out.push(BODY);
         out.extend_from_slice(&seq.to_le_bytes());
         out.extend_from_slice(bytes);

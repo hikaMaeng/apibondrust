@@ -166,7 +166,7 @@ impl Config {
             }
             let mut seen = std::collections::HashSet::new();
             for binding in &m.backends {
-                if !self.backends.contains_key(&binding.backend) || !seen.insert(&binding.backend) || binding.model.is_empty() || binding.model.len() > 512 {
+                if !self.backends.contains_key(&binding.backend) || !seen.insert(&binding.backend) || valid_id(&binding.model).is_err() {
                     return Err(format!("model {alias}: unknown/duplicate backend or invalid upstream model"));
                 }
                 if m.allow_raw && binding.model != m.backends[0].model {

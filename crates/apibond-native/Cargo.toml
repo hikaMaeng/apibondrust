@@ -11,7 +11,10 @@ workspace = true
 
 [dependencies]
 apibond-config.workspace = true
+apibond-wire.workspace = true
 axum.workspace = true
 bytes.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+memchr = "=2.8.3"
+mime = "=0.3.18"

@@ -23,3 +23,6 @@ serde_json.workspace = true
 bytes.workspace = true
 futures-util.workspace = true
 async-stream.workspace = true
+
+[dev-dependencies]
+apibond-wire.workspace = true

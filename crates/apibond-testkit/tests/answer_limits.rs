@@ -12,6 +12,7 @@ use axum::{
     body::{Body, Bytes, to_bytes},
     extract::Request,
     response::{IntoResponse, Response},
+    routing::post,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -43,7 +44,7 @@ struct Fixture {
 
 impl Fixture {
     async fn new(events: Value) -> Self {
-        let upstream = serve(Router::new().fallback(upstream)).await;
+        let upstream = serve(Router::new().route("/v1/chat/completions", post(upstream))).await;
         let mut config: Value = serde_json::from_str(include_str!("../../../apibond.example.json")).unwrap();
         for (key, value) in events.as_object().unwrap() {
             config["events"][key] = value.clone();
@@ -98,5 +99,58 @@ async fn a_client_that_falls_behind_the_backlog_is_cut_not_shortened() {
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let body = response.bytes().await;
     assert!(body.is_err(), "the client fell behind: the body ends with an error, not short and clean (got {:?} bytes)", body.as_ref().map(Bytes::len).ok());
+    f.stack.wait_idle().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reassembles_body_and_terminal_events_delivered_before_the_head() {
+    use apibond_gateway::answer::{self, CancelGuard, Extra, Limits};
+    use apibond_wire::names::{FRAGMENT, OUTCOME};
+    use apibond_wire::{Fragment, Outcome, ResponseHead, answer_packet};
+    use ruvent::Envelope;
+
+    let f = Fixture::new(json!({"call_deadline_ms": 1500})).await;
+    let gw = &f.stack.gateway;
+    let answer = answer::open(&gw.fanout).await.unwrap();
+    let channel = answer.channel;
+    let guard = CancelGuard::new(gw.producer.clone(), channel, None);
+    let permit = gw.requests.clone().acquire_owned().await.unwrap();
+    let result = tokio::spawn(answer::answer(answer, guard, permit, Extra { issued_session: None }, Limits::of(&gw.config.events)));
+    let head = ResponseHead { status: 200, backend: "server-a".into() };
+    let pieces = [
+        (OUTCOME, Outcome::End { fragments: 3 }.encode()),
+        (FRAGMENT, Fragment::body(2, b"second")),
+        (FRAGMENT, Fragment::head(0, &head, &Vec::new())),
+        (FRAGMENT, Fragment::body(2, b"second")),
+        (FRAGMENT, Fragment::body(1, b"first ")),
+    ];
+    for (event_type, payload) in pieces {
+        gw.producer.send(Envelope::dispatch(channel, event_type, answer_packet([1; 16], payload))).await.unwrap();
+    }
+    let response = result.await.unwrap().unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(to_bytes(response.into_body(), 1024).await.unwrap(), "first second");
+    f.stack.wait_idle().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn never_combines_fragments_from_overlapping_worker_runs() {
+    use apibond_gateway::answer::{self, CancelGuard, Extra, Limits};
+    use apibond_wire::names::FRAGMENT;
+    use apibond_wire::{Fragment, ResponseHead, answer_packet};
+    use ruvent::Envelope;
+
+    let f = Fixture::new(json!({"call_deadline_ms": 1500})).await;
+    let gw = &f.stack.gateway;
+    let answer = answer::open(&gw.fanout).await.unwrap();
+    let channel = answer.channel;
+    let guard = CancelGuard::new(gw.producer.clone(), channel, None);
+    let permit = gw.requests.clone().acquire_owned().await.unwrap();
+    let result = tokio::spawn(answer::answer(answer, guard, permit, Extra { issued_session: None }, Limits::of(&gw.config.events)));
+    let head = ResponseHead { status: 200, backend: "server-a".into() };
+    gw.producer.send(Envelope::dispatch(channel, FRAGMENT, answer_packet([1; 16], Fragment::head(0, &head, &Vec::new())))).await.unwrap();
+    let response = result.await.unwrap().unwrap();
+    gw.producer.send(Envelope::dispatch(channel, FRAGMENT, answer_packet([2; 16], Fragment::body(1, b"wrong run")))).await.unwrap();
+    assert!(to_bytes(response.into_body(), 1024).await.is_err());
     f.stack.wait_idle().await;
 }

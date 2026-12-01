@@ -11,12 +11,13 @@
 //! and never run again. Only a panic would release the event for another run.
 
 mod body;
+mod collection;
 mod response;
 
 use crate::cancel::{CancelBook, Registration};
 use crate::parts::PartStore;
 use crate::routing::{Route, RouteError, Routing, RoutingTable, Scope, Selection};
-use apibond_config::{Events, valid_id};
+use apibond_config::Events;
 use apibond_wire::names::OUTCOME;
 use apibond_wire::{BodyRef, CallHead, Headers, Outcome};
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
@@ -27,6 +28,11 @@ use ruvent_client::worker::{Context, Retry};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+struct Run {
+    id: [u8; 16],
+    started: Instant,
+}
 
 pub struct Relay {
     pub routing: Arc<RoutingTable>,
@@ -58,10 +64,11 @@ impl Relay {
                 return Ok(());
             }
         };
+        let run = Run { id: if head.answer_runs { ruvent::EventId::new_v7().0 } else { [0; 16] }, started };
         // The event servers count failures and never act on them: the limit is ours.
         if cx.failures() >= self.events.max_failures {
             let message = format!("the call failed {} times; apibond gives up (events.max_failures)", cx.failures());
-            cx.emit_dispatch(cx.channel(), OUTCOME, Outcome::fail(502, message).encode());
+            cx.emit_dispatch(cx.channel(), OUTCOME, apibond_wire::answer_packet(run.id, Outcome::fail(502, message).encode()));
             return Ok(());
         }
         let registration = self.cancels.register(cx.channel()).await;
@@ -69,12 +76,12 @@ impl Relay {
             BodyRef::Series { id, .. } => Some(id.clone()),
             BodyRef::Inline => None,
         };
-        let outcome = self.call(&cx, &head, headers, body, &registration, started).await.unwrap_or_else(|e| Outcome::fail(e.status, e.message));
+        let outcome = self.call(&cx, &head, headers, body, &registration, &run).await.unwrap_or_else(|e| Outcome::fail(e.status, e.message));
         if let Some(id) = series {
             self.parts.remove(&id).await;
         }
         drop(registration);
-        cx.emit_dispatch(cx.channel(), OUTCOME, outcome.encode());
+        cx.emit_dispatch(cx.channel(), OUTCOME, apibond_wire::answer_packet(run.id, outcome.encode()));
         Ok(())
     }
 
@@ -87,10 +94,16 @@ impl Relay {
         Ok(())
     }
 
-    async fn call(&self, cx: &Context, head: &CallHead, headers: Headers, body: Bytes, registration: &Registration, started: Instant) -> Result<Outcome, RouteError> {
-        let deadline = started + Duration::from_millis(head.deadline_ms);
+    async fn call(&self, cx: &Context, head: &CallHead, headers: Headers, body: Bytes, registration: &Registration, run: &Run) -> Result<Outcome, RouteError> {
+        let deadline = run.started + Duration::from_millis(head.deadline_ms);
         let scope = parse_scope(&head.scope)?;
         let provider = head.api.provider();
+        if let Some(result) = tokio::select! {
+            result = collection::list(self, cx, run.id, head, &headers, scope, deadline) => result?,
+            _ = registration.wake.notified() => return Ok(Outcome::Abort { fragments: 0, message: "cancelled by the client".into() }),
+        } {
+            return Ok(result);
+        }
         let (routing, alias, selection) = tokio::select! {
             selected = self.routing.select_wait(deadline, |routing| {
                 Ok(select(routing, head, scope)?.map(|(alias, selection)| (routing.clone(), alias, selection)))
@@ -108,7 +121,15 @@ impl Relay {
             }
         };
         let rewrite = (!head.raw && head.model_span.is_some()).then_some(selection.upstream_model.as_str());
-        let (upstream_body, len) = body::build(source, head.model_span, rewrite);
+        let (upstream_body, len) = if head.batch_models.is_empty() {
+            body::build(source, head.model_span, rewrite, head.multipart_model)
+        } else {
+            let models = head.batch_models.iter().map(|model| {
+                let binding = routing.pools[&model.alias].bindings.iter().find(|binding| binding.backend == selection.backend_index).expect("selected backend serves every model in the batch");
+                (model.span, binding.model.as_str())
+            });
+            body::batch(source, models)?
+        };
         let method = reqwest::Method::from_bytes(head.method.as_bytes()).map_err(|_| RouteError::new(400, "invalid method"))?;
         let mut upstream_headers = to_header_map(&headers);
         selection.backend.auth_headers(head.api, &mut upstream_headers);
@@ -126,7 +147,10 @@ impl Relay {
         let result = tokio::select! {
             result = async {
                 match transport.header_timeout_ms {
-                    Some(ms) => tokio::time::timeout(Duration::from_millis(ms), send).await.map_err(|_| RouteError::new(504, "configured upstream header timeout elapsed")),
+                    Some(ms) => tokio::time::timeout(Duration::from_millis(ms), send).await.map_err(|_| {
+                        selection.capacity.failed();
+                        RouteError::new(504, "configured upstream header timeout elapsed")
+                    }),
                     None => Ok(send.await),
                 }
             } => result?,
@@ -135,30 +159,37 @@ impl Relay {
         let upstream = match result {
             Ok(response) => response,
             Err(error) => {
-                if error.is_connect() {
-                    selection.backend.failed_connect();
+                if error.is_request() || error.is_connect() || error.is_timeout() {
+                    selection.capacity.failed();
                 }
                 return Err(RouteError::new(502, "upstream transport failed (request was not replayed)"));
             }
         };
-        if head.observe && upstream.status().is_success() && upstream.headers().get("content-encoding").is_some_and(|v| v != "identity") {
+        let status = upstream.status();
+        selection.capacity.observe_status(status);
+        if head.observe && head.api == apibond_wire::Api::Responses && upstream.status().is_success() && upstream.headers().get("content-encoding").is_some_and(|v| v != "identity") {
             return Err(RouteError::new(502, "upstream ignored identity encoding on a state-producing response"));
         }
         let relayed = Relayed {
             cx,
+            run: run.id,
             channel: cx.channel(),
             routing: &routing,
             selection: &selection,
             scope,
             provider,
             alias: &alias,
-            observe: head.observe,
+            observe: head.observe.then(|| apibond_native::probe::Observe::for_path(&head.path_query)),
             cancel: &registration.wake,
             idle: transport.body_idle_timeout_ms.map(Duration::from_millis),
             inline_limit: self.events.inline_response_bytes,
             fragment_limit: self.events.fragment_bytes,
         };
-        Ok(relayed.relay(upstream).await)
+        let outcome = relayed.relay(upstream).await;
+        if status.is_success() && matches!(outcome, Outcome::Complete { .. } | Outcome::End { .. }) {
+            selection.capacity.succeeded();
+        }
+        Ok(outcome)
     }
 }
 
@@ -166,7 +197,7 @@ fn select(routing: &Routing, head: &CallHead, scope: Scope) -> Result<Option<(St
     let provider = head.api.provider();
     let mut owners = Vec::new();
     let mut unknown = false;
-    if let Some(id) = &head.previous {
+    for id in head.previous.iter().chain(&head.state).chain(&head.resource) {
         match routing.owner(scope, provider, id) {
             Some(owner) => owners.push(owner),
             None => unknown = true,
@@ -179,24 +210,28 @@ fn select(routing: &Routing, head: &CallHead, scope: Scope) -> Result<Option<(St
             None => {}
         }
     }
-    if let Some(id) = &head.resource {
-        valid_id(id).map_err(|e| RouteError::new(400, e))?;
-        match routing.owner(scope, provider, id) {
-            Some(owner) => owners.push(owner),
-            None => unknown = true,
-        }
-    }
     let alias = head
         .alias
-        .clone()
-        .or_else(|| owners.first().map(|o| o.alias.clone()))
-        .or_else(|| routing.config.routing.default_models.get(&head.api).cloned())
-        .ok_or_else(|| RouteError::new(400, "supply a public model (x-apibond-model for files and unknown resource URLs)"))?;
+        .as_deref()
+        .or_else(|| owners.first().map(|owner| owner.alias.as_str()))
+        .or_else(|| if head.model_optional { routing.default_alias(head.api, scope, head.session.as_deref(), head.explicit.as_deref(), &head.capabilities) } else { None })
+        .ok_or_else(|| RouteError::new(400, "no public model was supplied or configured for this request"))?
+        .to_owned();
     let pool = routing.pools.get(&alias).ok_or_else(|| RouteError::new(404, "unknown public model"))?;
     if head.raw && !pool.allow_raw {
         return Err(RouteError::new(400, "raw mode is not enabled for this model"));
     }
-    let route = Route { alias: &alias, api: head.api, scope, session: head.session.as_deref(), explicit: head.explicit.as_deref(), owners, needs_pin: unknown || head.untracked_state };
+    let route = Route {
+        alias: &alias,
+        api: head.api,
+        scope,
+        session: head.session.as_deref(),
+        explicit: head.explicit.as_deref(),
+        owners,
+        needs_pin: (unknown || head.untracked_state) && !routing.single_backend(head.api),
+        capabilities: &head.capabilities,
+        batch_models: &head.batch_models,
+    };
     Ok(routing.try_select(&route)?.map(|selection| (alias, selection)))
 }
 
