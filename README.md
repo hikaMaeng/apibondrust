@@ -20,13 +20,12 @@ OpenAI Chat, Anthropic Messages, Responses, Embeddings 요청을 여러 추론 �
 
 ## 받아서 빌드하기
 
-ruvent를 `../ruvent` 상대 경로로 참조하므로 두 저장소를 같은 폴더 아래에 나란히 받는다. Rust 1.89 이상이 필요하다.
+Rust 1.95 이상이 필요하다. Cargo는 ruvent의 `v0.1.0` 태그에서 크레이트를 받고 버전 `0.1.0`을 확인한다.
 
 ```sh
-git clone https://github.com/hikaMaeng/ruvent
-git clone https://github.com/hikaMaeng/apibondrust
+git clone --branch v0.1.0 https://github.com/hikaMaeng/apibondrust
 cd apibondrust
-cargo build --release
+cargo build --release --locked
 ```
 
 ## 실행
@@ -34,9 +33,9 @@ cargo build --release
 이벤트 서버, 워커, 게이트웨이 순서로 띄운다. 워커와 게이트웨이는 같은 설정 파일을 쓴다.
 
 ```sh
-# 이벤트 서버(ruvent 저장소에서)
-cargo run --release -p ruvent-server -- ../apibondrust/deploy/ruvent-server.example.json
-# 워커와 게이트웨이(apibondrust 저장소에서)
+cargo install --git https://github.com/hikaMaeng/ruvent.git --tag v0.1.0 --locked ruvent-server
+ruvent-server deploy/ruvent-server.example.json
+# 워커와 게이트웨이는 각각 다른 터미널에서 실행한다.
 APIBOND_EVENTS_TOKEN=apibond-secret-change-me target/release/apibond-worker  --config apibond.example.json
 APIBOND_EVENTS_TOKEN=apibond-secret-change-me target/release/apibond-gateway --config apibond.example.json
 ```

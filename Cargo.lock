@@ -1696,43 +1696,60 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 [[package]]
 name = "ruvent"
 version = "0.1.0"
+source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.1.0#13752f39b16bc6036e8a47934cd7ab195e1a2545"
 dependencies = [
  "async-trait",
  "bytes",
  "crc32fast",
  "parking_lot 0.12.5",
+ "ruvent-contract",
  "tokio",
- "uuid",
 ]
 
 [[package]]
 name = "ruvent-client"
 version = "0.1.0"
+source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.1.0#13752f39b16bc6036e8a47934cd7ab195e1a2545"
 dependencies = [
  "async-trait",
  "bytes",
  "parking_lot 0.12.5",
  "ruvent",
+ "ruvent-contract",
  "ruvent-protocol",
  "socket2",
  "tokio",
 ]
 
 [[package]]
+name = "ruvent-contract"
+version = "0.1.0"
+source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.1.0#13752f39b16bc6036e8a47934cd7ab195e1a2545"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "parking_lot 0.12.5",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "ruvent-protocol"
 version = "0.1.0"
+source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.1.0#13752f39b16bc6036e8a47934cd7ab195e1a2545"
 dependencies = [
  "bytes",
- "ruvent",
+ "ruvent-contract",
  "tokio",
 ]
 
 [[package]]
 name = "ruvent-proxy"
 version = "0.1.0"
+source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.1.0#13752f39b16bc6036e8a47934cd7ab195e1a2545"
 dependencies = [
- "ruvent",
  "ruvent-client",
+ "ruvent-contract",
  "tokio",
 ]
 
