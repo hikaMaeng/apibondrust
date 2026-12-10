@@ -46,7 +46,7 @@ pub fn from_headers(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
 
 /// A new session id.
 pub fn issue() -> String {
-    format!("apibond-{}", ruvent::EventId::new_v7())
+    format!("apibond-{}", ruvent_contract::EventId::new_v7())
 }
 
 #[cfg(test)]

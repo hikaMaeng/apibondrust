@@ -57,9 +57,15 @@ impl Config {
         self.validate_with(&ProcessEnv)
     }
 
+    pub fn auto_lm_studio(&self) -> Option<&LmStudio> {
+        let auto = self.routing.auto.as_ref()?;
+        auto.lm_studio.as_ref().or(self.decisions.as_ref())
+    }
+
     /// The model metadata served by the gateway from its startup settings.
     pub fn public_models(&self) -> std::collections::BTreeMap<&str, PublicModel<'_>> {
-        self.models
+        let mut models: std::collections::BTreeMap<_, _> = self
+            .models
             .iter()
             .map(|(alias, model)| {
                 let mut apis: Vec<_> = model.backends.iter().flat_map(|binding| self.backends[&binding.backend].apis.iter().copied()).collect();
@@ -68,7 +74,11 @@ impl Config {
                 let raw_upstream_model = model.allow_raw.then(|| model.backends[0].model.as_str());
                 (alias.as_str(), PublicModel { apis, raw_upstream_model })
             })
-            .collect()
+            .collect();
+        if self.routing.auto.is_some() {
+            models.insert(AUTO_MODEL, PublicModel { apis: vec![Api::Openai], raw_upstream_model: None });
+        }
+        models
     }
 }
 

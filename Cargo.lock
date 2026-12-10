@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "apibond-config"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "apibond-wire",
  "axum",
@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "apibond-gateway"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "apibond-config",
  "apibond-native",
@@ -89,9 +89,10 @@ dependencies = [
  "notify",
  "parking_lot 0.13.0",
  "reqwest",
+ "ring",
  "rmcp",
- "ruvent",
  "ruvent-client",
+ "ruvent-contract",
  "ruvent-proxy",
  "serde",
  "serde_json",
@@ -104,7 +105,7 @@ dependencies = [
 
 [[package]]
 name = "apibond-harness"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "apibond-testkit",
  "axum",
@@ -119,7 +120,7 @@ dependencies = [
 
 [[package]]
 name = "apibond-native"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "apibond-config",
  "apibond-wire",
@@ -133,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "apibond-testkit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "apibond-config",
  "apibond-gateway",
@@ -152,7 +153,7 @@ dependencies = [
 
 [[package]]
 name = "apibond-wire"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytes",
  "ring",
@@ -162,7 +163,7 @@ dependencies = [
 
 [[package]]
 name = "apibond-worker"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "apibond-config",
  "apibond-native",
@@ -175,8 +176,8 @@ dependencies = [
  "lru",
  "parking_lot 0.13.0",
  "reqwest",
- "ruvent",
  "ruvent-client",
+ "ruvent-contract",
  "serde",
  "serde_json",
  "sha2",
@@ -1701,8 +1702,8 @@ dependencies = [
  "bytes",
  "crc32fast",
  "parking_lot 0.12.5",
+ "ruvent-contract",
  "tokio",
- "uuid",
 ]
 
 [[package]]
@@ -1713,9 +1714,21 @@ dependencies = [
  "bytes",
  "parking_lot 0.12.5",
  "ruvent",
+ "ruvent-contract",
  "ruvent-protocol",
  "socket2",
  "tokio",
+]
+
+[[package]]
+name = "ruvent-contract"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "parking_lot 0.12.5",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -1723,7 +1736,7 @@ name = "ruvent-protocol"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "ruvent",
+ "ruvent-contract",
  "tokio",
 ]
 
@@ -1731,8 +1744,8 @@ dependencies = [
 name = "ruvent-proxy"
 version = "0.1.0"
 dependencies = [
- "ruvent",
  "ruvent-client",
+ "ruvent-contract",
  "tokio",
 ]
 

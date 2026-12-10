@@ -5,7 +5,10 @@
 
 mod support;
 
-use apibond_config::{AuthScheme, BackendAuth, InboundAuth};
+use apibond_config::{AdminConfig, AuthScheme, BackendAuth, InboundAuth};
+use apibond_gateway::Gateway;
+use apibond_testkit::serve::serve;
+use apibond_testkit::stack::scratch;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use support::Fixture;
@@ -63,4 +66,126 @@ async fn authentication_scope_and_upstream_credential_replacement() {
         .await
         .unwrap();
     assert_eq!(response.status(), 409, "another credential's state is unknown");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn managed_tokens_apply_live_and_survive_gateway_restart() {
+    const ADMIN: &str = "token-management-test";
+    let env = [("APIBOND_ADMIN_TOKEN".into(), ADMIN.into())].into();
+    let f = Fixture::build(
+        |config| {
+            config.models.insert("restricted-model".into(), config.models["bonded-model"].clone());
+        },
+        env,
+        1,
+    )
+    .await;
+    let dir = scratch("managed-tokens");
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("apibond.json");
+    let start = async || {
+        let stack = &f.stack;
+        let gw = Gateway::start_with_config_path(stack.gateway.config.clone(), &stack.env, stack.local.clone(), &stack.servers, "", &path).unwrap();
+        let admin = AdminConfig::from_env(path.clone(), &stack.env).unwrap();
+        let server = serve(apibond_gateway::router_with_admin(gw.clone(), admin)).await;
+        support::wait_for(|| gw.observing() == 1).await;
+        server
+    };
+    let change = async |url: &str, body: Value, expected| {
+        let response = f.client().post(format!("{url}/admin/tokens")).bearer_auth(ADMIN).header("content-type", "application/json").body(body.to_string()).send().await.unwrap();
+        assert_eq!(response.status(), expected);
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        serde_json::from_str::<Value>(&response.text().await.unwrap()).unwrap()
+    };
+    let models = |url: &str| f.client().get(format!("{url}/v1/models"));
+    let request = |url: &str, path: &str, body: Value| f.client().post(format!("{url}{path}")).header("content-type", "application/json").body(body.to_string());
+    let server = start().await;
+    let url = &server.url;
+    assert_eq!(models(url).send().await.unwrap().status(), 200);
+    assert_eq!(f.client().get(format!("{url}/admin/tokens")).send().await.unwrap().status(), 401);
+    let first = change(url, json!({"action":"issue"}), 200).await;
+    let second = change(url, json!({"action":"issue"}), 200).await;
+    assert_eq!(first["settings"]["tokens"][0]["header"], "authorization");
+    assert_eq!(first["settings"]["tokens"][0]["disabled_models"], json!([]));
+    assert_eq!(second["settings"]["tokens"].as_array().unwrap().len(), 2);
+    let id = first["issued"]["id"].as_str().unwrap();
+    let token = first["issued"]["secret"].as_str().unwrap();
+    let other = second["issued"]["secret"].as_str().unwrap();
+    assert_ne!(token, other);
+
+    let enabled = change(url, json!({"action":"set_enabled","enabled":true}), 200).await;
+    assert_eq!(f.client().get(format!("{url}/healthz")).send().await.unwrap().status(), 401);
+    assert_eq!(f.client().get(format!("{url}/healthz")).bearer_auth(token).send().await.unwrap().status(), 200);
+    assert_eq!(f.client().get(format!("{url}/admin/healthz")).bearer_auth(ADMIN).send().await.unwrap().status(), 200);
+    for credential in [None, Some(ADMIN), Some("invalid")] {
+        let mut request = models(url);
+        if let Some(credential) = credential {
+            request = request.bearer_auth(credential);
+        }
+        assert_eq!(request.send().await.unwrap().status(), 401);
+    }
+    assert_eq!(models(url).bearer_auth(token).send().await.unwrap().status(), 200);
+    let denied_before = f.seen().len();
+    let batch = json!({"requests":[{"custom_id":"a","params":{"model":"bonded-model"}},{"custom_id":"b","params":{"model":"restricted-model"}}]});
+    let changed = change(
+        url,
+        json!({"action":"update","revision":enabled["settings"]["revision"],"id":id,
+        "header":"X-Bond-Token","disabled_models":["restricted-model"]}),
+        200,
+    )
+    .await;
+    change(
+        url,
+        json!({"action":"update","revision":enabled["settings"]["revision"],"id":id,
+        "header":"authorization","disabled_models":[]}),
+        409,
+    )
+    .await;
+    assert_eq!(models(url).bearer_auth(token).send().await.unwrap().status(), 401);
+    let response = models(url).header("x-bond-token", token).send().await.unwrap();
+    let listed: Value = serde_json::from_str(&response.text().await.unwrap()).unwrap();
+    assert!(listed["data"].as_array().unwrap().iter().all(|entry| entry["id"] != "restricted-model"));
+    assert_eq!(request(url, "/v1/chat/completions", json!({"model":"restricted-model"})).header("x-bond-token", token).send().await.unwrap().status(), 403);
+    assert_eq!(request(url, "/v1/messages/batches", batch).header("x-bond-token", token).send().await.unwrap().status(), 403);
+    assert_eq!(
+        request(url, "/v1/chat/completions", json!({"model":"restricted-model"}))
+            .header("x-bond-token", token)
+            .header("x-apibond-model", "bonded-model")
+            .header("x-apibond-raw", "true")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(request(url, "/v1/responses", json!({"input":"no explicit model"})).header("x-bond-token", token).send().await.unwrap().status(), 403);
+    assert_eq!(f.seen().len(), denied_before);
+    let response = request(url, "/v1/chat/completions", json!({"model":"bonded-model"})).header("x-bond-token", token).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    response.bytes().await.unwrap();
+    assert!(!f.seen().last().unwrap().headers.contains_key("x-bond-token"));
+    let response = request(url, "/v1/chat/completions", json!({"model":"restricted-model"})).bearer_auth(other).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    response.bytes().await.unwrap();
+    assert_eq!(f.client().get(format!("{url}/admin/status")).bearer_auth(ADMIN).send().await.unwrap().status(), 200);
+    let on_disk = std::fs::read_to_string(dir.join(".apibond/tokens.json")).unwrap();
+    assert!(!on_disk.contains(token) && !on_disk.contains(other));
+    assert!(!changed["settings"].to_string().contains(token));
+    drop(server);
+
+    let restarted = start().await;
+    let url = &restarted.url;
+    assert_eq!(models(url).send().await.unwrap().status(), 401);
+    assert_eq!(models(url).header("x-bond-token", token).send().await.unwrap().status(), 200);
+    change(url, json!({"action":"delete","id":id}), 200).await;
+    assert_eq!(models(url).header("x-bond-token", token).send().await.unwrap().status(), 401);
+    assert_eq!(models(url).bearer_auth(other).send().await.unwrap().status(), 200);
+    change(url, json!({"action":"set_enabled","enabled":false}), 200).await;
+    assert_eq!(models(url).send().await.unwrap().status(), 200);
+    let response = request(url, "/v1/chat/completions", json!({"model":"bonded-model"})).header("x-bond-token", token).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    response.bytes().await.unwrap();
+    assert!(!f.seen().last().unwrap().headers.contains_key("x-bond-token"));
+    drop(restarted);
+    std::fs::remove_dir_all(dir).unwrap();
 }

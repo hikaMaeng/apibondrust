@@ -16,8 +16,8 @@ use apibond_wire::names::FRAGMENT;
 use apibond_wire::{Fragment, Headers, Outcome, ResponseHead};
 use bytes::{Bytes, BytesMut};
 use futures_util::{FutureExt, StreamExt};
-use ruvent::{Channel, Envelope};
 use ruvent_client::worker::{Context, EmitError};
+use ruvent_contract::{Channel, Envelope};
 use std::time::Duration;
 use tokio::sync::Notify;
 

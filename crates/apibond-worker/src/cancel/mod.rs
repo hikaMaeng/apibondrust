@@ -20,10 +20,10 @@
 
 use apibond_wire::names::CANCEL;
 use parking_lot::Mutex;
-use ruvent::Channel;
 use ruvent_client::link::Connector;
 use ruvent_client::observer::{Observed, Observer, ObserverConfig};
 use ruvent_client::servers::ServerList;
+use ruvent_contract::Channel;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::Notify;

@@ -118,6 +118,35 @@ pub fn endpoint(method: &Method, path: &str, headers: &HeaderMap) -> Result<Endp
             return Ok(Endpoint { api, upload: post, observe: post, opaque_url: rest.is_some(), ..collection });
         }
     }
+    if post && path == "/v1/videos" {
+        let multipart = headers.get("content-type").and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("multipart/form-data"));
+        return Ok(Endpoint {
+            api: Api::Videos,
+            json: !multipart,
+            upload: multipart,
+            multipart_model: multipart,
+            observe: true,
+            ..base
+        });
+    }
+    if get && let Some(rest) = path.strip_prefix("/v1/videos/") {
+        let id = rest.strip_suffix("/content").unwrap_or(rest);
+        if valid_resource(id) {
+            return Ok(Endpoint { api: Api::Videos, ..resource });
+        }
+    }
+    if get && (path == "/v1/audio/voices" || path.strip_prefix("/v1/audio/voices/").is_some_and(valid_resource)) {
+        return Ok(Endpoint { api: Api::Speech, ..collection });
+    }
+    if let Some(rest) = path.strip_prefix("/v1/audio/speech/") {
+        match rest.split_once('/') {
+            None if get && valid_resource(rest) => return Ok(Endpoint { api: Api::Speech, ..resource }),
+            Some((id, "cancel")) if post && valid_resource(id) => return Ok(Endpoint { api: Api::Speech, ..resource }),
+            _ => {}
+        }
+    }
     if post && matches!(path, "/v1/completions" | "/v1/audio/speech" | "/v1/images/generations") {
         return Ok(Endpoint { model_optional: path == "/v1/images/generations", ..base });
     }
@@ -139,7 +168,7 @@ fn valid_resource(id: &str) -> bool {
 
 /// The first resource segment follows a collection, except for nested Chat and Batches.
 pub fn resource_id(path: &str) -> Result<String, ApiError> {
-    let index = if path.starts_with("/v1/chat/completions/") || path.starts_with("/v1/messages/batches/") { 4 } else { 3 };
+    let index = if path.starts_with("/v1/chat/completions/") || path.starts_with("/v1/messages/batches/") || path.starts_with("/v1/audio/speech/") { 4 } else { 3 };
     let id = path.split('/').nth(index).filter(|s| valid_resource(s)).ok_or_else(|| failure(400, "invalid resource ID"))?;
     Ok(id.to_owned())
 }

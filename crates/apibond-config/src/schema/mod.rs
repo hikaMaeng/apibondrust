@@ -14,6 +14,8 @@ pub struct Config {
     pub runtime: Runtime,
     #[serde(default)]
     pub routing: Routing,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decisions: Option<LmStudio>,
     #[serde(default)]
     pub limits: Limits,
     #[serde(default)]
@@ -56,6 +58,8 @@ pub struct Routing {
     pub user_id_fallback: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub default_models: BTreeMap<Api, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto: Option<AutoRouting>,
 }
 
 impl Default for Routing {
@@ -68,8 +72,42 @@ impl Default for Routing {
             strict_file_ownership: true,
             user_id_fallback: false,
             default_models: BTreeMap::new(),
+            auto: None,
         }
     }
+}
+
+pub const AUTO_MODEL: &str = "auto";
+
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AutoRouting {
+    pub mode: AutoMode,
+    pub baseline_model: String,
+    pub economy_model: String,
+    /// Minimum System One score in basis points (9500 = 0.95).
+    pub economy_threshold_bps: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lm_studio: Option<LmStudio>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoMode {
+    Off,
+    Shadow,
+    Enforce,
+}
+
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LmStudio {
+    pub base_url: String,
+    pub model: String,
+    pub token_env: Option<String>,
+    pub timeout_ms: u64,
+    pub max_in_flight: usize,
+    pub max_input_bytes: usize,
 }
 
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
@@ -242,6 +280,9 @@ pub struct ModelConfig {
 pub struct Binding {
     pub backend: String,
     pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<i64>,
+    /// Absent means the backend has no per-model capability declaration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capabilities: Option<Vec<apibond_wire::Capability>>,
 }

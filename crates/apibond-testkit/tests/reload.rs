@@ -73,7 +73,42 @@ fn add_node(config: &mut Config, url: &str) {
     backend.base_url = format!("{url}/v1");
     backend.capacity = 1;
     config.backends.insert("added".into(), backend);
-    config.models.get_mut("public").unwrap().backends.push(Binding { backend: "added".into(), model: "new-model".into(), capabilities: None });
+    config.models.get_mut("public").unwrap().backends.push(Binding { backend: "added".into(), model: "new-model".into(), priority: None, capabilities: None });
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn admin_reloads_priorities_for_new_sessions_and_keeps_the_existing_pin() {
+    async fn chat(Json(input): Json<Value>) -> Json<Value> {
+        Json(json!({"model": input["model"], "choices": []}))
+    }
+    let old = serve(Router::new().route("/v1/chat/completions", post(chat))).await;
+    let added = serve(Router::new().route("/v1/chat/completions", post(chat))).await;
+    let mut config = config(&old.url, "openai");
+    add_node(&mut config, &added.url);
+    let admin = Management::new();
+    let stack = admin.start(config).await;
+
+    let check = |session, expected| {
+        let request = stack.post("/v1/chat/completions", json!({"model":"public"})).header("x-session-id", session);
+        async move {
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), 200);
+            assert_eq!(response.headers()["x-apibond-backend"], expected);
+            response.bytes().await.unwrap();
+        }
+    };
+    check("existing", "old").await;
+    let mut config = stack.worker.routing.snapshot().config.clone();
+    let bindings = &mut config.models.get_mut("public").unwrap().backends;
+    bindings[0].priority = Some(i64::MAX);
+    bindings[1].priority = Some(i64::MIN);
+    admin.save(&config);
+    let (status, result) = admin.reload(&stack).await;
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["changed_backends"], json!([]));
+    assert_eq!(result["changed_models"], json!(["public"]));
+    check("new", "added").await;
+    check("existing", "old").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

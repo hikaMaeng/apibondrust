@@ -7,10 +7,14 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
 pub fn response(config: &Config, uri: &Uri, headers: &HeaderMap) -> Result<Response, ApiError> {
+    filtered_response(config, uri, headers, |_| true)
+}
+
+pub(crate) fn filtered_response(config: &Config, uri: &Uri, headers: &HeaderMap, allows: impl Fn(&str) -> bool) -> Result<Response, ApiError> {
     let anthropic = headers.contains_key("anthropic-version") || headers.contains_key("anthropic-beta");
     let mut data = Vec::new();
     for (alias, model) in config.public_models() {
-        if !model.apis.iter().any(|api| (*api == Api::Anthropic) == anthropic) {
+        if !allows(alias) || !model.apis.iter().any(|api| (*api == Api::Anthropic) == anthropic) {
             continue;
         }
         let mut value =

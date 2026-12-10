@@ -83,7 +83,7 @@ impl ApibondWorker {
         let relay = Arc::new(Relay { routing: routing.clone(), client: client.clone(), parts: parts.clone(), cancels, events: events.clone(), per_server: Default::default() });
         let worker_config = WorkerConfig { credential, shutdown_grace: Duration::from_secs(config.transport.shutdown_timeout_secs), ..WorkerConfig::default() };
         let worker =
-            Worker::builder(connector, servers).service(service::calls(&relay, slots)).service(service::status(&relay)).service(service::parts(&parts, events.part_slots)).config(worker_config);
+            Worker::builder(connector, servers).service(service::calls(&relay, slots)).service(service::status(&relay)).service(service::speech_control(&relay)).service(service::parts(&parts, events.part_slots)).config(worker_config);
         let worker = match admin {
             Some(config) => worker.service(admin::service(config, routing.clone())).start(),
             None => worker.start(),

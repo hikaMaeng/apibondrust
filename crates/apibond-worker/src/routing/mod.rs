@@ -50,6 +50,7 @@ fn next_identity() -> u64 {
 pub struct Binding {
     pub backend: usize,
     pub model: String,
+    priority: i64,
     pub capabilities: Option<Vec<Capability>>,
     identity: u64,
 }
@@ -58,6 +59,7 @@ pub struct Pool {
     pub alias: String,
     pub allow_raw: bool,
     pub bindings: Vec<Binding>,
+    prioritized: bool,
     sessions: Arc<Mutex<Sessions>>,
 }
 
@@ -91,6 +93,12 @@ struct Session {
     active: usize,
 }
 
+struct AutoSession {
+    alias: String,
+    last: Instant,
+    active: usize,
+}
+
 #[derive(Clone)]
 pub struct Owner {
     pub alias: String,
@@ -111,6 +119,7 @@ type BackendLoads = HashMap<(String, String), Weak<AtomicUsize>>;
 
 struct Shared {
     states: Mutex<LruCache<HandleKey, Owner>>,
+    auto_sessions: Option<Mutex<LruCache<SessionKey, AutoSession>>>,
     loads: Mutex<BackendLoads>,
     /// Woken when any backend gives capacity back.
     freed: Arc<Notify>,
@@ -127,6 +136,7 @@ impl Routing {
             || {
                 Arc::new(Shared {
                     states: Mutex::new(LruCache::new(NonZeroUsize::new(config.routing.max_state_entries).expect("validated"))),
+                    auto_sessions: config.routing.auto.as_ref().map(|_| Mutex::new(LruCache::new(NonZeroUsize::new(config.routing.max_sessions_per_model).expect("validated")))),
                     loads: Mutex::new(HashMap::new()),
                     freed: Arc::new(Notify::new()),
                 })
@@ -169,11 +179,12 @@ impl Routing {
                             .zip(old_pool)
                             .and_then(|(old, pool)| pool.bindings.iter().find(|binding| binding.model == b.model && old.backends[binding.backend].identity == backends[backend].identity))
                             .map_or_else(next_identity, |binding| binding.identity);
-                        Binding { backend, model: b.model.clone(), capabilities: b.capabilities.clone(), identity }
+                        Binding { backend, model: b.model.clone(), priority: b.priority.unwrap_or_default(), capabilities: b.capabilities.clone(), identity }
                     })
                     .collect();
                 let sessions = old_pool.map_or_else(|| Arc::new(Mutex::new(Sessions::new(config.routing.max_sessions_per_model))), |pool| pool.sessions.clone());
-                (alias.clone(), Arc::new(Pool { alias: alias.clone(), allow_raw: m.allow_raw, bindings, sessions }))
+                let prioritized = m.backends.iter().any(|b| b.priority.is_some());
+                (alias.clone(), Arc::new(Pool { alias: alias.clone(), allow_raw: m.allow_raw, bindings, prioritized, sessions }))
             })
             .collect();
         Ok(Arc::new(Self { config, backends, pools, shared }))

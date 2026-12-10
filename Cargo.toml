@@ -1,9 +1,17 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+default-members = [
+    "crates/apibond-config",
+    "crates/apibond-gateway",
+    "crates/apibond-harness",
+    "crates/apibond-native",
+    "crates/apibond-wire",
+    "crates/apibond-worker",
+]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -15,10 +23,11 @@ apibond-config = { path = "crates/apibond-config" }
 apibond-native = { path = "crates/apibond-native" }
 apibond-gateway = { path = "crates/apibond-gateway" }
 apibond-worker = { path = "crates/apibond-worker" }
-apibond-testkit = { path = "crates/apibond-testkit" }
+apibond-testkit = { path = "crates/apibond-testkit", default-features = false }
 ruvent = { path = "../ruvent/crates/ruvent" }
-ruvent-client = { path = "../ruvent/crates/ruvent-client" }
-ruvent-proxy = { path = "../ruvent/crates/ruvent-proxy" }
+ruvent-contract = { path = "../ruvent/crates/ruvent-contract" }
+ruvent-client = { path = "../ruvent/crates/ruvent-client", default-features = false }
+ruvent-proxy = { path = "../ruvent/crates/ruvent-proxy", default-features = false }
 ruvent-server = { path = "../ruvent/crates/ruvent-server" }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "http2", "tokio", "json"] }
 tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time", "fs", "io-util"] }

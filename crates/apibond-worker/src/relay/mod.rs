@@ -64,7 +64,7 @@ impl Relay {
                 return Ok(());
             }
         };
-        let run = Run { id: if head.answer_runs { ruvent::EventId::new_v7().0 } else { [0; 16] }, started };
+        let run = Run { id: if head.answer_runs { ruvent_contract::EventId::new_v7().0 } else { [0; 16] }, started };
         // The event servers count failures and never act on them: the limit is ours.
         if cx.failures() >= self.events.max_failures {
             let message = format!("the call failed {} times; apibond gives up (events.max_failures)", cx.failures());
@@ -167,7 +167,13 @@ impl Relay {
         };
         let status = upstream.status();
         selection.capacity.observe_status(status);
-        if head.observe && head.api == apibond_wire::Api::Responses && upstream.status().is_success() && upstream.headers().get("content-encoding").is_some_and(|v| v != "identity") {
+        if status.is_success() && head.api == apibond_wire::Api::Speech && head.resource.is_none()
+            && let Some(id) = upstream.headers().get("x-speech-id").and_then(|value| value.to_str().ok())
+            && !id.is_empty() && id.len() <= 512 && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+            routing.remember(scope, provider, id.to_owned(), &alias, selection.backend_index);
+        }
+        if head.observe && matches!(head.api, apibond_wire::Api::Responses | apibond_wire::Api::Videos) && upstream.status().is_success() && upstream.headers().get("content-encoding").is_some_and(|v| v != "identity") {
             return Err(RouteError::new(502, "upstream ignored identity encoding on a state-producing response"));
         }
         let relayed = Relayed {
@@ -194,6 +200,27 @@ impl Relay {
 }
 
 fn select(routing: &Routing, head: &CallHead, scope: Scope) -> Result<Option<(String, Selection)>, RouteError> {
+    if head.alias.as_deref() == Some(apibond_config::AUTO_MODEL) && routing.config.routing.auto.is_some() {
+        if head.api != apibond_wire::Api::Openai
+            || head.method != "POST"
+            || head.path_query.split('?').next() != Some("/v1/chat/completions")
+            || head.observe
+            || head.raw
+            || head.resource.is_some()
+            || head.explicit.is_some()
+            || head.previous.is_some()
+            || !head.files.is_empty()
+            || head.untracked_state
+            || !head.state.is_empty()
+            || !head.capabilities.is_empty()
+            || !head.batch_models.is_empty()
+            || head.model_span.is_none()
+        {
+            return Err(RouteError::new(400, "invalid auto model request"));
+        }
+        let session = head.session.as_deref().ok_or_else(|| RouteError::new(400, "auto requires a session"))?;
+        return routing.try_select_auto(scope, session, head.auto_score_bps);
+    }
     let provider = head.api.provider();
     let mut owners = Vec::new();
     let mut unknown = false;
@@ -229,6 +256,7 @@ fn select(routing: &Routing, head: &CallHead, scope: Scope) -> Result<Option<(St
         explicit: head.explicit.as_deref(),
         owners,
         needs_pin: (unknown || head.untracked_state) && !routing.single_backend(head.api),
+        speech_control: head.api == apibond_wire::Api::Speech && head.resource.is_some(),
         capabilities: &head.capabilities,
         batch_models: &head.batch_models,
     };

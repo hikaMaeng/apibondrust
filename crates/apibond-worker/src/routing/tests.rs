@@ -11,7 +11,44 @@ fn config() -> Config {
 }
 
 fn route<'a>(alias: &'a str, session: Option<&'a str>) -> Route<'a> {
-    Route { alias, api: Api::Openai, scope: [0; 32], session, explicit: None, owners: vec![], needs_pin: false, capabilities: &[], batch_models: &[] }
+    Route { alias, api: Api::Openai, scope: [0; 32], session, explicit: None, owners: vec![], needs_pin: false, speech_control: false, capabilities: &[], batch_models: &[] }
+}
+
+#[test]
+fn priorities_order_idle_backends_per_model_and_break_ties_by_registration() {
+    let mut config = config();
+    config.backends.get_mut("server-b").unwrap().capacity = 2;
+    let mut first_model = config.models.remove("bonded-model").unwrap();
+    first_model.backends.reverse();
+    first_model.backends[0].priority = Some(i64::MIN);
+    first_model.backends[1].priority = Some(i64::MIN);
+    let mut second_model = first_model.clone();
+    second_model.backends[0].priority = Some(i64::MAX);
+    second_model.backends[1].priority = None;
+    config.models.insert("bonded-model".into(), first_model);
+    config.models.insert("second-model".into(), second_model);
+    let app = Routing::new(config, &ProcessEnv).unwrap();
+
+    for session in ["earlier", "later"] {
+        let selection = app.try_select(&route("bonded-model", Some(session))).unwrap().unwrap();
+        assert_eq!(selection.backend.id, "server-b");
+    }
+    let first = app.try_select(&route("bonded-model", None)).unwrap().unwrap();
+    let second = app.try_select(&route("bonded-model", None)).unwrap().unwrap();
+    assert_eq!(first.backend.id, "server-b");
+    assert_eq!(second.backend.id, "server-a", "an idle backend goes first");
+    let third = app.try_select(&route("bonded-model", None)).unwrap().unwrap();
+    let fourth = app.try_select(&route("bonded-model", None)).unwrap().unwrap();
+    assert_eq!(third.backend.id, "server-b", "the first registered backend has a free slot");
+    assert_eq!(fourth.backend.id, "server-a", "the first registered backend is full");
+    drop((first, second, third, fourth));
+
+    let selection = app.try_select(&route("second-model", None)).unwrap().unwrap();
+    assert_eq!(selection.backend.id, "server-a", "an omitted priority is zero in a prioritized pool");
+    drop(selection);
+    app.backends[1].queue.store(1, Ordering::Relaxed);
+    let selection = app.try_select(&route("bonded-model", None)).unwrap().unwrap();
+    assert_eq!(selection.backend.id, "server-a", "an upstream queue makes a backend busy");
 }
 
 /// Ported from the original `shared_backend_capacity_and_map_lru`. A full
@@ -58,7 +95,7 @@ fn review_sorting_snapshots_remain_ordered_with_live_counter_changes() {
     for i in 0..32 {
         let id = format!("b{i:02}");
         cfg.backends.insert(id.clone(), template.clone());
-        bindings.push(apibond_config::Binding { backend: id, model: "actual-model".into(), capabilities: None });
+        bindings.push(apibond_config::Binding { backend: id, model: "actual-model".into(), priority: None, capabilities: None });
     }
     cfg.models.get_mut("bonded-model").unwrap().backends = bindings;
     let app = Routing::new(cfg, &ProcessEnv).unwrap();
@@ -158,7 +195,7 @@ fn owner_survives_reordering_but_a_retired_binding_stays_retired() {
     old.remember([0; 32], "openai", "resp_before".into(), "bonded-model", 0);
 
     config.backends.insert("first".into(), config.backends["server-a"].clone());
-    config.models.get_mut("bonded-model").unwrap().backends.push(apibond_config::Binding { backend: "first".into(), model: "new-model".into(), capabilities: None });
+    config.models.get_mut("bonded-model").unwrap().backends.push(apibond_config::Binding { backend: "first".into(), model: "new-model".into(), priority: None, capabilities: None });
     table.apply(&serde_json::to_vec(&config).unwrap(), &ProcessEnv).unwrap();
     let current = table.snapshot();
     let mut route = route("bonded-model", None);

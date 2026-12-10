@@ -12,19 +12,21 @@ use crate::answer::{self, CancelGuard, Extra};
 use crate::auth;
 use crate::endpoint::{endpoint, resource_id};
 use crate::errors::{ApiError, failure};
+use crate::lm_studio;
 use crate::mcp::{ManagedRequest, Protocol};
 use crate::session::{self, header};
-use apibond_config::{Api, Capability};
+use crate::tokens::Access;
+use apibond_config::{AUTO_MODEL, Api, Capability};
 use apibond_native::headers::clean_headers;
 use apibond_native::inspect::{self, Metadata};
 use apibond_native::multipart;
-use apibond_wire::names::{CALL, STATUS};
+use apibond_wire::names::{CALL, SPEECH_CONTROL, STATUS};
 use apibond_wire::{BodyRef, CallHead, Headers};
 use axum::extract::Request;
 use axum::http::{HeaderMap, Method};
 use axum::response::Response;
 use bytes::Bytes;
-use ruvent::Envelope;
+use ruvent_contract::Envelope;
 use std::sync::Arc;
 
 fn json_type(headers: &HeaderMap) -> bool {
@@ -36,31 +38,48 @@ fn json_type(headers: &HeaderMap) -> bool {
 }
 
 fn wire_headers(headers: &HeaderMap) -> Headers {
-    headers.iter().map(|(n, v)| (n.as_str().to_owned(), v.as_bytes().to_vec())).collect()
+    headers.iter().filter(|(_, value)| !value.to_str().is_ok_and(crate::tokens::is_managed_secret)).map(|(name, value)| (name.as_str().to_owned(), value.as_bytes().to_vec())).collect()
 }
 
-pub async fn dispatch(gw: Arc<Gateway>, request: Request) -> Result<Response, ApiError> {
-    dispatch_inner(gw, request, true).await
+pub async fn dispatch(gw: Arc<Gateway>, mut request: Request) -> Result<Response, ApiError> {
+    let access = gw.tokens.authenticate(request.headers_mut(), |headers| gw.keys.authenticate(headers))?;
+    dispatch_inner(gw, request, &access, true).await
 }
 
-pub(crate) async fn mcp_round(gw: Arc<Gateway>, request: Request) -> Result<Response, ApiError> {
-    Box::pin(dispatch_inner(gw, request, false)).await
+pub(crate) async fn mcp_round(gw: Arc<Gateway>, request: Request, access: &Access) -> Result<Response, ApiError> {
+    Box::pin(dispatch_inner(gw, request, access, false)).await
 }
 
-async fn dispatch_inner(gw: Arc<Gateway>, request: Request, incoming: bool) -> Result<Response, ApiError> {
-    let scope = gw.keys.authenticate(request.headers())?;
+pub(crate) async fn status(gw: &Gateway) -> Result<Response, ApiError> {
+    let permit = gw.requests.clone().try_acquire_owned().map_err(|_| failure(503, "global request limit reached"))?;
+    let answer = answer::open(&gw.fanout).await?;
+    let sent = gw.producer.send(Envelope::claimable(answer.channel, STATUS, Bytes::new())).await.map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;
+    let guard = CancelGuard::new(gw.producer.clone(), answer.channel, Some(sent));
+    answer::answer(answer, guard, permit, Extra { issued_session: None }, answer::Limits::of(&gw.config.events)).await
+}
+
+async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, incoming: bool) -> Result<Response, ApiError> {
     let path = request.uri().path().to_string();
     let method = request.method().clone();
     if method == Method::GET && (path == "/v1/models" || path.starts_with("/v1/models/")) {
-        return crate::models::response(&gw.config, request.uri(), request.headers());
+        return crate::models::filtered_response(&gw.config, request.uri(), request.headers(), |model| access.allows(model, &gw.config));
     }
     if path == "/status" && method == Method::GET {
-        let permit = gw.requests.clone().try_acquire_owned().map_err(|_| failure(503, "global request limit reached"))?;
-        // The status ask is its own channel; its payload is empty.
-        let answer = answer::open(&gw.fanout).await?;
-        let sent = gw.producer.send(Envelope::claimable(answer.channel, STATUS, Bytes::new())).await.map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;
-        let guard = CancelGuard::new(gw.producer.clone(), answer.channel, Some(sent));
-        return answer::answer(answer, guard, permit, Extra { issued_session: None }, answer::Limits::of(&gw.config.events)).await;
+        return status(&gw).await;
+    }
+    if method == Method::POST && matches!(path.as_str(), "/v1/systemone" | "/v1/decisions") {
+        let decisions = gw.decisions.as_ref().ok_or_else(|| failure(404, "decision API is not configured"))?;
+        if let Some(config) = &gw.config.decisions {
+            access.require(&config.model, &gw.config)?;
+        }
+        if !json_type(request.headers()) || request.headers().get("content-encoding").is_some_and(|value| value != "identity") {
+            return Err(failure(415, "decision requests require uncompressed JSON"));
+        }
+        let _permit = gw.requests.clone().try_acquire_owned().map_err(|_| failure(503, "global request limit reached"))?;
+        let limit = decisions.max_input_bytes().min(gw.config.limits.max_json_bytes);
+        let _budget = gw.buffer.clone().try_acquire_many_owned((2 * limit) as u32).map_err(|_| failure(503, "buffered JSON memory budget exhausted"))?;
+        let (pieces, total) = accept::collect_json(request.into_body(), limit, gw.config.transport.json_body_idle_timeout_ms).await?;
+        return decisions.forward(&path, accept::assemble(pieces, total)).await;
     }
     let ep = endpoint(&method, &path, request.headers())?;
     let request_permit = incoming.then(|| gw.requests.clone().try_acquire_owned().map_err(|_| failure(503, "global request limit reached"))).transpose()?;
@@ -71,6 +90,9 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, incoming: bool) -> R
     };
     if raw && !ep.raw_allowed {
         return Err(failure(400, "raw mode is only available for Chat/Messages creation"));
+    }
+    if raw && access.restricted(&gw.config) {
+        return Err(failure(403, "raw requests require a token with all models enabled"));
     }
     let header_model = header(request.headers(), "x-apibond-model")?;
     let explicit = header(request.headers(), "x-apibond-backend")?;
@@ -129,14 +151,14 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, incoming: bool) -> R
         let (inspected, data) = if total >= 1024 * 1024 { tokio::task::spawn_blocking(inspect).await.map_err(|_| failure(500, "request inspection worker failed"))? } else { inspect() };
         meta = inspected.map_err(|e| failure(400, e))?;
         if meta.model.is_none() && !ep.model_optional {
-            return Err(failure(400, "inspected creation requires a public model in JSON"));
+            return Err(failure(400, if ep.multipart_model { "multipart request requires a public model field" } else { "inspected creation requires a public model in JSON" }));
         }
         body_budget = Some(budget);
         inspected_body = Some(data);
     }
     match path.as_str() {
         "/v1/audio/transcriptions" | "/v1/audio/translations" => meta.requires(Capability::AudioInput),
-        "/v1/audio/speech" => meta.requires(Capability::AudioOutput),
+        _ if ep.api == Api::Speech || path == "/v1/audio/speech" => meta.requires(Capability::AudioOutput),
         "/v1/images/generations" => meta.requires(Capability::ImageOutput),
         "/v1/images/edits" | "/v1/images/variations" => {
             meta.requires(Capability::ImageInput);
@@ -145,6 +167,7 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, incoming: bool) -> R
         _ => {}
     }
     for model in &meta.batch_models {
+        access.require(&model.alias, &gw.config)?;
         if !gw.config.models.contains_key(&model.alias) {
             return Err(failure(404, "unknown public model in batch"));
         }
@@ -157,6 +180,47 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, incoming: bool) -> R
     let resource = if ep.opaque_url { Some(resource_id(&path)?) } else { None };
     let alias = header_model.or(meta.model.clone());
     match &alias {
+        Some(alias) => access.require(alias, &gw.config)?,
+        None if access.restricted(&gw.config) => return Err(failure(403, "this token requires an explicit public model")),
+        None => {}
+    }
+    let specialized_api = match path.as_str() {
+        "/v1/audio/speech" => Some(Api::Speech),
+        "/v1/audio/transcriptions" => Some(Api::Transcriptions),
+        "/v1/images/generations" => Some(Api::Images),
+        _ => None,
+    };
+    let api = if let (Some(wanted), Some(model)) = (specialized_api, alias.as_ref().and_then(|id| gw.config.models.get(id))) {
+        let serves = |api| model.backends.iter().any(|binding| gw.config.backends[&binding.backend].apis.contains(&api));
+        if serves(wanted) {
+            wanted
+        } else if !serves(ep.api) && (serves(Api::Speech) || serves(Api::Transcriptions)) {
+            return Err(failure(400, "the selected audio model does not serve this endpoint"));
+        } else {
+            ep.api
+        }
+    } else {
+        ep.api
+    };
+    let speech_control = api == Api::Speech && resource.is_some();
+    let auto = gw.config.routing.auto.as_ref().filter(|_| alias.as_deref() == Some(AUTO_MODEL));
+    match &alias {
+        Some(_) if auto.is_some() => {
+            if method != Method::POST
+                || path != "/v1/chat/completions"
+                || raw
+                || explicit.is_some()
+                || meta.model_span.is_none()
+                || meta.store
+                || meta.previous.is_some()
+                || !meta.state.is_empty()
+                || !meta.files.is_empty()
+                || meta.untracked_state
+                || !meta.capabilities.is_empty()
+            {
+                return Err(failure(400, "auto requires a stateless text Chat Completions request with the model in the JSON body"));
+            }
+        }
         Some(alias) => {
             let model = gw.config.models.get(alias).ok_or_else(|| failure(404, "unknown public model"))?;
             if raw && !model.allow_raw {
@@ -168,6 +232,18 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, incoming: bool) -> R
         }
         None => {}
     }
+    let auto_score_bps = if auto.is_some() {
+        let body = inspected_body.as_ref().ok_or_else(|| failure(400, "auto requires an inspected JSON body"))?;
+        if let Some(classifier) = &gw.classifier {
+            classifier.classify(body).await?
+        } else {
+            let lm = gw.config.auto_lm_studio().expect("validated auto model configuration");
+            let _ = lm_studio::state(body, lm.max_input_bytes)?;
+            None
+        }
+    } else {
+        None
+    };
     if raw && !json_type(&parts.headers) {
         return Err(failure(415, "raw mode requires JSON content type"));
     }
@@ -178,15 +254,23 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, incoming: bool) -> R
             (session.clone(), Some(session))
         }
     };
-    if incoming && !raw && method == Method::POST
+    if incoming
+        && !raw
+        && method == Method::POST
         && let (Some(profiles), Some(protocol), Some(alias)) = (&gw.mcp, Protocol::for_path(&path), alias.as_deref())
         && let Some(profile) = profiles.get(alias)?
     {
         let request = ManagedRequest {
-            protocol, profile, parts, data: inspected_body.expect("MCP endpoints use inspected JSON"), session, issued,
-            permit: request_permit.expect("incoming request has a permit"), input_budget: body_budget,
+            protocol,
+            profile,
+            parts,
+            data: inspected_body.expect("MCP endpoints use inspected JSON"),
+            session,
+            issued,
+            permit: request_permit.expect("incoming request has a permit"),
+            input_budget: body_budget,
         };
-        return request.run(gw).await;
+        return request.run(gw, access).await;
     }
     let accepted = match inspected_body {
         Some(data) => sink.place(data).await?,
@@ -206,12 +290,13 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, incoming: bool) -> R
     let head = CallHead {
         method: method.as_str().to_owned(),
         path_query,
-        api: ep.api,
+        api,
         observe: ep.observe && (path != "/v1/chat/completions" || raw || meta.store || meta.capabilities.contains(&Capability::AudioOutput)),
         raw,
         resource,
-        scope: auth::hex(&scope),
+        scope: auth::hex(&access.scope),
         alias,
+        auto_score_bps,
         session: Some(session),
         explicit,
         previous: meta.previous,
@@ -229,7 +314,8 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, incoming: bool) -> R
     };
     let payload = head.encode(&wire_headers(&clean_headers(&parts.headers, true)), &inline);
     drop(inline);
-    let sent = gw.producer.send(Envelope::claimable(answer.channel, CALL, payload)).await.map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;
+    let event_type = if speech_control { SPEECH_CONTROL } else { CALL };
+    let sent = gw.producer.send(Envelope::claimable(answer.channel, event_type, payload)).await.map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;
     // The body is in the event now: its admission bytes are free (the original
     // released them once the upstream request was sent).
     drop(body_budget);

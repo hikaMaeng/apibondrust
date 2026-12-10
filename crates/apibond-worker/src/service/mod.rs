@@ -1,4 +1,4 @@
-//! The worker's three services on the event servers. Each joins one type on
+//! The worker's services on the event servers. Each joins one type on
 //! no channel (`Service::typed`): requests come on channels of their own,
 //! and the server routes them to the worker by type.
 //!
@@ -6,6 +6,7 @@
 //! | --- | --- | --- |
 //! | `CALL` | `events.slots`, default the sum of backend capacities | routes and relays one call ([`crate::relay`]) |
 //! | `STATUS` | 2 | answers `GET /status` (never behind calls) |
+//! | `SPEECH_CONTROL` | 2 | checks or cancels synthesis while call slots are busy |
 //! | `PART` | `events.part_slots` | stores one body part ([`crate::parts`]) |
 //!
 //! The window is the worker's acceptance in advance (plan 2.4): the event
@@ -15,13 +16,14 @@
 use crate::parts::PartStore;
 use crate::relay::Relay;
 use apibond_wire::PartHead;
-use apibond_wire::names::{CALL, PART, STATUS};
+use apibond_wire::names::{CALL, PART, SPEECH_CONTROL, STATUS};
 use ruvent_client::worker::{Context, Retry, Service};
 use std::sync::Arc;
 use std::time::Duration;
 
 /// The lease asked in `Join`; the SDK extends it at half for as long as a run lasts.
 const LEASE: Duration = Duration::from_secs(30);
+pub(crate) const SPEECH_CONTROL_SLOTS: u32 = 2;
 
 pub fn calls(relay: &Arc<Relay>, slots: u32) -> Service {
     let run_limit = Duration::from_millis(relay.events.run_limit_ms);
@@ -32,6 +34,11 @@ pub fn calls(relay: &Arc<Relay>, slots: u32) -> Service {
 pub fn status(relay: &Arc<Relay>) -> Service {
     let status = relay.clone();
     Service::typed().slots(2).lease(LEASE).on(STATUS, move |cx| status.clone().status(cx))
+}
+
+pub fn speech_control(relay: &Arc<Relay>) -> Service {
+    let relay = relay.clone();
+    Service::typed().slots(SPEECH_CONTROL_SLOTS).lease(LEASE).run_limit(Duration::from_secs(30)).on(SPEECH_CONTROL, move |cx| relay.clone().handle(cx))
 }
 
 pub fn parts(store: &Arc<PartStore>, slots: u32) -> Service {

@@ -47,6 +47,9 @@ pub struct CallHead {
     pub scope: String,
     /// The public model: `x-apibond-model` or the JSON `model`.
     pub alias: Option<String>,
+    /// The gateway's System One score in basis points. Absent for unknown results.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_score_bps: Option<u16>,
     pub session: Option<String>,
     /// `x-apibond-backend`.
     pub explicit: Option<String>,
@@ -98,6 +101,7 @@ mod tests {
             resource: None,
             scope: "00".repeat(32),
             alias: Some("bonded-model".into()),
+            auto_score_bps: None,
             session: Some("s".into()),
             explicit: None,
             previous: None,

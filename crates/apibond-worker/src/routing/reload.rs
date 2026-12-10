@@ -127,6 +127,7 @@ fn restart_required(old: &Config, next: &Config) -> Vec<&'static str> {
         ("transport", old.transport != next.transport),
         ("events", old.events != next.events),
         ("routing", old.routing != routing),
+        ("decisions", old.decisions != next.decisions),
         ("public_models", old.public_models() != next.public_models()),
     ]
     .into_iter()
