@@ -1,0 +1,16 @@
+.token-controls, .token-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.token-controls .checkbox { margin-block-end: 0; }
+.token-list { list-style: none; margin-block: 8px 0; padding: 0; }
+.token-row { border-block-start: 1px solid var(--separator); padding-block: 9px; }
+.token-row a, .token-back { color: var(--secondary); text-decoration: underline; text-underline-offset: 3px; }
+.token-row a:hover, .token-back:hover { color: var(--text); }
+.token-header { flex: 1 1 100px; color: var(--muted); overflow-wrap: anywhere; }
+.token-models { border: 0; padding: 0; margin-block-start: 12px; }
+.token-models legend { padding-inline: 0; }
+.token-models label { overflow-wrap: anywhere; }

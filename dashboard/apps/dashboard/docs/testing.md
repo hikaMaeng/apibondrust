@@ -1,0 +1,58 @@
+# Testing
+
+## Unit
+
+```sh
+npm run test --workspace dashboard
+```
+
+`src/server/app.test.ts` drives `createApp()` through supertest without binding
+a port. Route behaviour belongs here; anything needing a real listener belongs
+in the browser layer below.
+
+## Type check
+
+```sh
+npm run lint --workspace dashboard
+```
+
+Checks the front and server tsconfigs separately, because they target different
+runtimes.
+
+## Deployed service
+
+```sh
+npm run deploy dashboard
+```
+
+The deploy verifies the published port and `GET /health` itself and prints the
+evidence in its report block. Treat that server as the test target; do not
+verify against a dev server and call the deployment tested.
+
+## Browser
+
+Use the `headless-browser-test` skill against the deployed URL. Cover:
+
+* `role=main` present, `role=heading` level 1 with the service name.
+* `role=status` / `data-testid="service-state"` renders its line.
+* The `Health` link resolves to a healthy response.
+
+On the service test page, select each API and check its model list and inputs.
+Run a speech test and check that the player loads audio. Upload a short recording
+for transcription and check the response and gateway HTTP status.
+
+For image and video generation, verify that the matching service tabs contain
+the configured model aliases and that the test form offers those aliases.
+Generate one image and check its preview and download. For video, check that
+the job reaches completion, the player loads the MP4, and a byte-range request
+returns HTTP 206.
+
+Locators are the ones recorded in `docs/constraints.md`. Use those rather than
+structural selectors, so markup refactors do not break the tests.
+
+For [backend management](../src/front/settings/backends/index.tsx#L10), open
+`#backends` and scope the picker and editor by their accessible names in
+[Constraints](constraints.md#front-end). Use a fixture for settings saves.
+Verify that the submitted revision and model bindings match the snapshot, that
+only the selected backend changes, and that linked backends cannot be deleted.
+For model statistics, use the Statistics link, the Model selector, and the Last hour and Last 24 hours buttons. Assert the model heading, the Backend table, and the empty or unavailable state by role and accessible name. Use an isolated gateway fixture and an isolated dashboard database.

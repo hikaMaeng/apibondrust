@@ -1,0 +1,16 @@
+.generated-media { display: grid; gap: 8px; margin-block-start: 10px; }
+.generated-media img, .generated-media video {
+  display: block;
+  inline-size: 100%;
+  max-block-size: 460px;
+  object-fit: contain;
+  background: var(--surface);
+  border-radius: var(--radius-control);
+}
+.generated-media a, .generated-media .media-link {
+  justify-self: start;
+  color: var(--focus);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}

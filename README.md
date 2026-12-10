@@ -15,18 +15,18 @@ OpenAI Chat, Anthropic Messages, Responses, Embeddings 요청을 여러 추론 �
 | `apibond-worker` | 타입으로 참여한 워커. 착수하는 순간 세션 표와 부하를 보고 추론 서버를 고른다. 응답은 조각 단위로 같은 채널에 발송 |
 | `ruvent-server` | 이벤트 서버(ruvent 저장소의 실행 파일). 8 MiB를 넘는 요청 본문은 4 MiB 조각으로 나뉘어 저널에 기록 |
 
-게이트웨이는 상태가 없어 몇 대든 둘 수 있다. 워커 서버는 세션 표와 백엔드 소유 표를 쥐고 있어 한 대를 전제로 한다.
+게이트웨이는 여러 대로 띄울 수 있다. 세션과 리소스 소유권을 기록하는 워커 서버는 한 대를 전제로 한다.
+게이트웨이는 응답 조각을 번호순으로 재조립하고, 워커는 요청 본문 시리즈의 조각을 인덱스로 모은다.
 추론 서버가 모두 차 있으면 503으로 바로 답하지 않는다. 요청이 이벤트 서버에서 호출 기한까지 기다린다.
 
 ## 받아서 빌드하기
 
-ruvent를 `../ruvent` 상대 경로로 참조하므로 두 저장소를 같은 폴더 아래에 나란히 받는다. Rust 1.89 이상이 필요하다.
+Rust 1.95 이상이 필요하다. Cargo는 ruvent의 `v0.1.0` 태그에서 크레이트를 받는다.
 
 ```sh
-git clone https://github.com/hikaMaeng/ruvent
 git clone https://github.com/hikaMaeng/apibondrust
 cd apibondrust
-cargo build --release
+cargo build --release --locked
 ```
 
 ## 실행
@@ -34,14 +34,15 @@ cargo build --release
 이벤트 서버, 워커, 게이트웨이 순서로 띄운다. 워커와 게이트웨이는 같은 설정 파일을 쓴다.
 
 ```sh
-# 이벤트 서버(ruvent 저장소에서)
-cargo run --release -p ruvent-server -- ../apibondrust/deploy/ruvent-server.example.json
-# 워커와 게이트웨이(apibondrust 저장소에서)
+cargo install --git https://github.com/hikaMaeng/ruvent.git --tag v0.1.0 --locked ruvent-server
+ruvent-server deploy/ruvent-server.example.json
+# 워커와 게이트웨이는 각각 다른 터미널에서 실행한다.
 APIBOND_EVENTS_TOKEN=apibond-secret-change-me target/release/apibond-worker  --config apibond.example.json
 APIBOND_EVENTS_TOKEN=apibond-secret-change-me target/release/apibond-gateway --config apibond.example.json
 ```
 
 설정 항목과 추론 서버 목록 쓰는 법은 [docs/usage.md](docs/usage.md)에 있다.
+Windows 운영 설치는 [배포 절차](deploy/README.md)를, 모델별 통계는 [대시보드 문서](dashboard/apps/dashboard/docs/model-statistics.md)를 참고한다.
 
 ## 검증
 

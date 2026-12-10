@@ -1,12 +1,12 @@
-//! Choosing a backend for one call: pins, owners, explicit choice, load.
+//! Choosing a backend for one call: pins, owners, explicit choice, priority and load.
 //!
 //! The rules are the original apibond's, with one change the event model
 //! brings (concept §5): when the chosen backend is merely **full**, the call
 //! does not fail with 503. [`Routing::select_wait`] waits for capacity to be
 //! given back (an event, not a timer) until the call's deadline.
 
-use super::{BackendGuard, Owner, Pool, Routing, Scope, Session, SessionKey};
-use apibond_config::{Api, Capability};
+use super::{AutoSession, BackendGuard, Owner, Pool, Routing, Scope, Session, SessionKey, Shared};
+use apibond_config::{Api, AutoMode, Capability};
 use apibond_wire::BatchModel;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -30,6 +30,7 @@ pub struct Selection {
     pub upstream_model: String,
     pub(crate) capacity: BackendGuard,
     session: Option<(Arc<Pool>, SessionKey, u64)>,
+    auto_session: Option<(Arc<Shared>, SessionKey)>,
 }
 
 impl Drop for Selection {
@@ -41,7 +42,12 @@ impl Drop for Selection {
             entry.active = entry.active.saturating_sub(1);
             entry.last = Instant::now();
         }
-
+        if let Some((shared, key)) = &self.auto_session
+            && let Some(entry) = shared.auto_sessions.as_ref().expect("enabled auto session store").lock().get_mut(key)
+        {
+            entry.active -= 1;
+            entry.last = Instant::now();
+        }
     }
 }
 
@@ -53,6 +59,7 @@ pub struct Route<'a> {
     pub explicit: Option<&'a str>,
     pub owners: Vec<Owner>,
     pub needs_pin: bool,
+    pub speech_control: bool,
     pub capabilities: &'a [Capability],
     pub batch_models: &'a [BatchModel],
 }
@@ -66,6 +73,51 @@ pub enum Selected {
 }
 
 impl Routing {
+    pub(crate) fn try_select_auto(&self, scope: Scope, session: &str, score: Option<u16>) -> Result<Option<(String, Selection)>, RouteError> {
+        let auto = self.config.routing.auto.as_ref().expect("auto request was checked");
+        let mut sessions = self.shared.auto_sessions.as_ref().expect("enabled auto session store").lock();
+        let key = (scope, session.to_owned());
+        let ttl = Duration::from_secs(self.config.routing.session_ttl_secs);
+        if sessions.peek(&key).is_some_and(|entry| entry.active == 0 && entry.last.elapsed() > ttl) {
+            sessions.pop(&key);
+        }
+        let pinned = sessions.peek(&key);
+        let recommends_economy = score.is_some_and(|score| (auto.economy_threshold_bps..=10_000).contains(&score));
+        let alias = if let Some(pinned) = pinned {
+            &pinned.alias
+        } else if auto.mode == AutoMode::Enforce && recommends_economy {
+            &auto.economy_model
+        } else {
+            &auto.baseline_model
+        }
+        .clone();
+        let new_session = pinned.is_none();
+        let evict = if new_session && sessions.len() == sessions.cap().get() {
+            Some(sessions.iter().rev().find(|(_, entry)| entry.active == 0).map(|(key, _)| key.clone()).ok_or_else(|| RouteError::new(503, "auto session table is full"))?)
+        } else {
+            None
+        };
+        let route = Route { alias: &alias, api: Api::Openai, scope, session: Some(session), explicit: None, owners: vec![], needs_pin: false, speech_control: false, capabilities: &[], batch_models: &[] };
+        let Some(mut selected) = self.try_select(&route)? else { return Ok(None) };
+        if let Some(evict) = evict {
+            sessions.pop(&evict);
+        }
+        if new_session {
+            sessions.put(key.clone(), AutoSession { alias: alias.clone(), last: Instant::now(), active: 0 });
+        }
+        let entry = sessions.get_mut(&key).expect("reserved auto session");
+        entry.active += 1;
+        entry.last = Instant::now();
+        selected.auto_session = Some((self.shared.clone(), key));
+        drop(sessions);
+        if new_session {
+            // A pending first call for this session may have been waiting in the other pool.
+            self.capacity_changed();
+        }
+        tracing::debug!(mode = ?auto.mode, score, recommends_economy, pinned = !new_session, selected_alias = %alias, "auto model selection");
+        Ok(Some((alias, selected)))
+    }
+
     /// Selects, waiting while the eligible backends are full, until `deadline`.
     pub async fn select_wait(&self, route: &Route<'_>, deadline: Instant) -> Result<Selection, RouteError> {
         wait_for_selection(&self.shared.freed, deadline, || self.try_select(route)).await
@@ -160,7 +212,8 @@ impl Routing {
             })
             .map(|(position, binding)| {
                 let backend = &self.backends[binding.backend];
-                (position, binding, backend.active.load(Ordering::Relaxed) + backend.queue.load(Ordering::Relaxed), sessions.counts.get(&binding.identity).copied().unwrap_or(0))
+                let load = backend.active.load(Ordering::Relaxed).saturating_add(backend.queue.load(Ordering::Relaxed));
+                (position, binding, load, sessions.counts.get(&binding.identity).copied().unwrap_or(0))
             })
             .collect::<Vec<_>>();
         if candidates.is_empty() {
@@ -173,17 +226,23 @@ impl Routing {
             return Err(RouteError::new(503, "no eligible backend has free capacity"));
         }
         let count = pool.bindings.len();
-        let cursor = sessions.cursor;
-        candidates.sort_by(|(ai, a, load_a, sa), (bi, b, load_b, sb)| {
-            let ab = &self.backends[a.backend];
-            let bb = &self.backends[b.backend];
-            let compare = (*load_a as u128 * bb.config.capacity as u128).cmp(&(*load_b as u128 * ab.config.capacity as u128));
-            compare
-                .then_with(|| (*sa as u128 * bb.config.capacity as u128).cmp(&(*sb as u128 * ab.config.capacity as u128)))
-                .then_with(|| ((ai + count - cursor % count) % count).cmp(&((bi + count - cursor % count) % count)))
-        });
+        if pool.prioritized {
+            candidates.sort_by_key(|(position, binding, load, _)| (*load != 0, binding.priority, *position));
+        } else {
+            let cursor = sessions.cursor;
+            candidates.sort_by(|(ai, a, load_a, sa), (bi, b, load_b, sb)| {
+                let ab = &self.backends[a.backend];
+                let bb = &self.backends[b.backend];
+                let compare = (*load_a as u128 * bb.config.capacity as u128).cmp(&(*load_b as u128 * ab.config.capacity as u128));
+                compare
+                    .then_with(|| (*sa as u128 * bb.config.capacity as u128).cmp(&(*sb as u128 * ab.config.capacity as u128)))
+                    .then_with(|| ((ai + count - cursor % count) % count).cmp(&((bi + count - cursor % count) % count)))
+            });
+        }
         for (position, binding, _, _) in candidates {
-            let Some(capacity) = self.backends[binding.backend].reserve() else { continue };
+            let backend = &self.backends[binding.backend];
+            let capacity = if r.speech_control { backend.reserve_speech_control() } else { backend.reserve() };
+            let Some(capacity) = capacity else { continue };
             if let Some(k) = &key {
                 if sessions.entries.peek(k).is_some_and(|entry| entry.binding != binding.identity) {
                     sessions.remove(k);
@@ -211,6 +270,7 @@ impl Routing {
                 upstream_model: binding.model.clone(),
                 capacity,
                 session: key.map(|k| (pool.clone(), k, binding.identity)),
+                auto_session: None,
             }));
         }
         Ok(None)

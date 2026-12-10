@@ -1,0 +1,45 @@
+{
+  "routing": {
+    "default_models": { "speech": "qwen3-tts-1.7b-base", "transcriptions": "fw-large-v3" }
+  },
+  "backends": {
+    "voice-tts": {
+      "base_url": "http://127.0.0.1:8765/v1",
+      "apis": ["speech"],
+      "capacity": 24,
+      "auth": { "scheme": "none" },
+      "health_path": "/api/health"
+    },
+    "voice-asr": {
+      "base_url": "http://127.0.0.1:8765/v1",
+      "apis": ["transcriptions"],
+      "capacity": 4,
+      "auth": { "scheme": "none" },
+      "health_path": "/api/health"
+    }
+  },
+  "models": {
+    "qwen3-tts-1.7b-base": { "backends": [{ "backend": "voice-tts", "model": "qwen3-tts-1.7b-base" }] },
+    "qwen3-tts-0.6b-base": { "backends": [{ "backend": "voice-tts", "model": "qwen3-tts-0.6b-base" }] },
+    "moss-tts-local-v1.5": { "backends": [{ "backend": "voice-tts", "model": "moss-tts-local-v1.5" }] },
+    "higgs-v3-4b-tf": { "backends": [{ "backend": "voice-tts", "model": "higgs-v3-4b-tf" }] },
+    "omnivoice": { "backends": [{ "backend": "voice-tts", "model": "omnivoice" }] },
+    "chatterbox-mtl-v3": { "backends": [{ "backend": "voice-tts", "model": "chatterbox-mtl-v3" }] },
+    "cosyvoice3-0.5b": { "backends": [{ "backend": "voice-tts", "model": "cosyvoice3-0.5b" }] },
+    "fish-s2-pro": { "backends": [{ "backend": "voice-tts", "model": "fish-s2-pro" }] },
+    "drama-3-q4k": { "backends": [{ "backend": "voice-tts", "model": "drama-3-q4k" }] },
+    "xvoice-stage1": { "backends": [{ "backend": "voice-tts", "model": "xvoice-stage1" }] },
+    "zonos3-mini": { "backends": [{ "backend": "voice-tts", "model": "zonos3-mini" }] },
+    "tts-1": { "backends": [{ "backend": "voice-tts", "model": "qwen3-tts-1.7b-base" }] },
+    "fw-large-v3": { "backends": [{ "backend": "voice-asr", "model": "fw-large-v3" }] },
+    "fw-large-v3-turbo": { "backends": [{ "backend": "voice-asr", "model": "fw-large-v3-turbo" }] },
+    "fw-medium": { "backends": [{ "backend": "voice-asr", "model": "fw-medium" }] },
+    "whisper-large-v3": { "backends": [{ "backend": "voice-asr", "model": "whisper-large-v3" }] },
+    "whisper-large-v3-turbo": { "backends": [{ "backend": "voice-asr", "model": "whisper-large-v3-turbo" }] },
+    "qwen3-asr-1.7b": { "backends": [{ "backend": "voice-asr", "model": "qwen3-asr-1.7b" }] },
+    "qwen3-asr-0.6b": { "backends": [{ "backend": "voice-asr", "model": "qwen3-asr-0.6b" }] },
+    "sensevoice-small": { "backends": [{ "backend": "voice-asr", "model": "sensevoice-small" }] },
+    "nemotron-3.5-asr-0.6b": { "backends": [{ "backend": "voice-asr", "model": "nemotron-3.5-asr-0.6b" }] },
+    "whisper-1": { "backends": [{ "backend": "voice-asr", "model": "fw-large-v3" }] }
+  }
+}

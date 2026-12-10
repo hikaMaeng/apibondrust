@@ -1,0 +1,34 @@
+.settings-page .page-heading { margin-block-end: 14px; }
+.settings-card { min-inline-size: 0; margin-block-end: 14px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface); }
+.settings-card legend { color: var(--text); padding-inline: 5px; font-weight: 600; }
+.settings-card h3 { margin: 0; }
+.settings-card p { margin-block: 4px 10px; color: var(--muted); font-size: var(--text-control); }
+.settings-card label { display: grid; gap: 4px; min-inline-size: 0; color: var(--secondary); font-size: var(--text-control); }
+.settings-card label.checkbox { display: flex; margin-block: 11px; }
+.settings-card input:not([type="checkbox"]), .settings-card select, .settings-card textarea {
+  width: 100%; background: var(--sunken); border: 1px solid var(--control-border); border-radius: var(--radius-control);
+  color: var(--text); padding: 6px 9px;
+}
+.settings-card input[type="password"] { max-inline-size: 320px; }
+.settings-card .json-editor { resize: vertical; font-family: var(--font-mono); }
+.settings-card fieldset { min-inline-size: 0; }
+.settings-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 9px; }
+.settings-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 8px; }
+.edit-binding { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 85px auto; gap: 8px; align-items: end; margin-block-start: 7px; }
+.settings-card .binding-capabilities { grid-column: 1 / -1; margin: 0; padding-block-start: 0; border: 0; }
+.binding-capabilities .settings-actions { gap: 12px; }
+.binding-capabilities .settings-actions label.checkbox { margin: 0; }
+.settings-card details { border-block-start: 1px solid var(--separator); margin-block: 9px; padding-block-start: 8px; }
+.settings-card summary { cursor: pointer; margin-block-end: 7px; }
+.tool-definition { padding-block: 8px; border-block-start: 1px solid var(--separator); }
+.tool-heading, .tool-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tool-heading div { min-inline-size: 0; flex: 1; overflow-wrap: anywhere; }
+.tool-heading p { margin: 3px 0 0; }
+.tool-list { margin: 6px 0; padding: 0; }
+.tool-list li { padding-block: 4px; overflow-wrap: anywhere; }
+.profile-edit { margin-block-start: 8px; }
+.profile-edit .actions { margin-block-start: 8px; }
+@media (max-width: 610px) {
+  .edit-binding { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .settings-fields { grid-template-columns: minmax(0, 1fr); }
+}

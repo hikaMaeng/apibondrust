@@ -1,0 +1,34 @@
+name: apibond
+
+services:
+  dashboard:
+    build:
+      context: .
+      dockerfile: apps/dashboard/docker/Dockerfile
+    image: dashboard-root-dashboard:latest
+    container_name: apibonddashboard
+    # Reap zombies and forward signals, so stopping the stack is immediate
+    # instead of waiting out the kill timeout.
+    init: true
+    restart: unless-stopped
+    env_file:
+      # Generated from docker/env.defaults and never committed. The image
+      # carries its own defaults, so a missing file is not fatal.
+      - path: apps/dashboard/docker/.env
+        required: false
+    ports:
+      - "127.0.0.1:${DASHBOARD_HOST_PORT:-18182}:18080"
+    networks:
+      - dashboard_internal
+
+# Add a named volume here when a service actually persists data, and mount it
+# in that service. The scaffold persists nothing, so it declares none.
+
+networks:
+  # Project-scoped: no other compose project joins this network. Publishing a
+  # port to the host is how the outside reaches the service.
+  dashboard_internal:
+    internal: false
+    ipam:
+      config:
+        - subnet: "${DASHBOARD_DOCKER_SUBNET:-10.253.243.0/29}"

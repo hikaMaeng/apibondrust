@@ -38,9 +38,26 @@ async fn mcp(State(state): State<Arc<Mcp>>, headers: HeaderMap, Json(input): Jso
     Json(json!({"jsonrpc":"2.0","id":input["id"],"result":result})).into_response()
 }
 
+fn caller_tools(path: &str) -> Vec<Value> {
+    ["caller", "caller_aux"]
+        .into_iter()
+        .map(|name| {
+            let schema = json!({"type":"object","properties":{"key":{"type":"string","enum":["client-value"]}},"required":["key"],"additionalProperties":false});
+            match path {
+                "/v1/chat/completions" => json!({"type":"function","function":{"name":name,"description":"Client-owned tool","parameters":schema,"strict":true}}),
+                "/v1/responses" => json!({"type":"function","name":name,"description":"Client-owned tool","parameters":schema,"strict":true}),
+                "/v1/messages" => json!({"name":name,"description":"Client-owned tool","input_schema":schema}),
+                _ => unreachable!(),
+            }
+        })
+        .collect()
+}
+
 async fn inference(uri: Uri, Json(input): Json<Value>) -> Response {
     assert_eq!(input["model"], "upstream-model");
     let definitions = input["tools"].as_array().map_or(&[][..], Vec::as_slice);
+    let caller = caller_tools(uri.path());
+    assert!(definitions.starts_with(&caller), "client tool definitions or order changed: {definitions:?}");
     let hosted: Vec<_> = definitions.iter().filter_map(|tool| tool["name"].as_str().or_else(|| tool["function"]["name"].as_str())).filter(|name| name.starts_with("apibond_")).collect();
     let input_text = input.to_string();
     let second = input_text.contains("http-smoke") || input_text.contains("stdio-smoke");
@@ -51,10 +68,8 @@ async fn inference(uri: Uri, Json(input): Json<Value>) -> Response {
     } else {
         "tool-call"
     };
-    if !hosted.is_empty() {
-        assert_eq!(hosted.len(), 2);
-        assert_eq!(definitions.len(), 3);
-    }
+    assert!(matches!(hosted.len(), 0 | 2));
+    assert_eq!(definitions.len(), caller.len() + hosted.len());
     if second && uri.path() == "/v1/responses" && input["store"] != false {
         assert_eq!(input["previous_response_id"], "resp_tool_round");
         assert_eq!(input["input"].as_array().unwrap().len(), 2);
@@ -134,9 +149,9 @@ async fn profiles_follow_files_and_host_tools_for_all_inference_protocols() {
     let profile = dir.join("model.json");
     let gateway = Gateway::start_with_config_path(config, &stack.env, stack.local.clone(), &stack.servers, "", &dir.join("apibond.json")).unwrap();
     let proxy = serve(apibond_gateway::router(gateway.clone())).await;
-    let chat = json!({"model":"model","messages":[{"role":"user","content":"lookup"}],"tools":[{"type":"function","function":{"name":"caller","parameters":{"type":"object"}}}]});
-    let responses = json!({"model":"model","input":"lookup","tools":[{"type":"function","name":"caller","parameters":{"type":"object"}}]});
-    let messages = json!({"model":"model","max_tokens":64,"messages":[{"role":"user","content":"lookup"}],"tools":[{"name":"caller","input_schema":{"type":"object"}}]});
+    let chat = json!({"model":"model","messages":[{"role":"user","content":"lookup"}],"tools":caller_tools("/v1/chat/completions")});
+    let responses = json!({"model":"model","input":"lookup","tools":caller_tools("/v1/responses")});
+    let messages = json!({"model":"model","max_tokens":64,"messages":[{"role":"user","content":"lookup"}],"tools":caller_tools("/v1/messages")});
     let request = |path: &str, payload: Value| stack.client.post(format!("{}{path}", proxy.url)).header("content-type", "application/json").body(payload.to_string());
     let answer = request("/v1/responses", responses.clone()).send().await.unwrap().text().await.unwrap();
     assert!(answer.contains("plain"), "{answer}");

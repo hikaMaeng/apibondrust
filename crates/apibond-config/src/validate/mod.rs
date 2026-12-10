@@ -1,7 +1,7 @@
 //! Validation: the original apibond rules, plus the `events` section.
 
 use crate::secret::{Env, secret};
-use crate::{AuthScheme, Config, InboundAuth, Result};
+use crate::{AUTO_MODEL, Api, AuthScheme, AutoMode, Config, InboundAuth, LmStudio, Result};
 use axum::http::{HeaderName, HeaderValue};
 
 /// One event's body may not exceed 16 MiB (B13); this much stays for the head.
@@ -31,6 +31,28 @@ pub fn valid_id(s: &str) -> Result<()> {
     if s.is_empty() || s.len() > 512 || s.chars().any(char::is_control) { Err("IDs must contain 1..512 bytes and no control characters".into()) } else { Ok(()) }
 }
 
+fn validate_lm_studio(lm: &LmStudio, env: &dyn Env, used: bool) -> Result<()> {
+    let url = reqwest::Url::parse(&lm.base_url).map_err(|_| "LM Studio base_url must be an HTTP(S) origin")?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("LM Studio base_url must be an HTTP(S) origin".into());
+    }
+    valid_id(&lm.model)?;
+    if lm.timeout_ms == 0 || !(1..=tokio::sync::Semaphore::MAX_PERMITS).contains(&lm.max_in_flight) || !(1..=256 * 1024).contains(&lm.max_input_bytes) {
+        return Err("LM Studio requires positive timeout and concurrency, and an input limit of 1..256 KiB".into());
+    }
+    if used && let Some(name) = &lm.token_env {
+        HeaderValue::from_str(&format!("Bearer {}", secret(env, name)?)).map_err(|_| "invalid LM Studio API token")?;
+    }
+    Ok(())
+}
+
 impl Config {
     pub fn validate_with(&self, env: &dyn Env) -> Result<()> {
         if self.schema_version != 1 {
@@ -53,7 +75,28 @@ impl Config {
             return Err("backends and models must not be empty".into());
         }
         self.validate_backends(env)?;
-        self.validate_models()
+        self.validate_models()?;
+        if let Some(lm) = &self.decisions {
+            validate_lm_studio(lm, env, true)?;
+        }
+        self.validate_auto(env)
+    }
+
+    fn validate_auto(&self, env: &dyn Env) -> Result<()> {
+        let Some(auto) = &self.routing.auto else { return Ok(()) };
+        if self.models.contains_key(AUTO_MODEL) || auto.baseline_model == auto.economy_model {
+            return Err("routing.auto requires a free `auto` alias and two distinct model aliases".into());
+        }
+        for alias in [&auto.baseline_model, &auto.economy_model] {
+            if !self.models.get(alias).is_some_and(|model| model.backends.iter().any(|binding| self.backends[&binding.backend].apis.contains(&Api::Openai))) {
+                return Err("routing.auto candidates must be configured OpenAI model aliases".into());
+            }
+        }
+        if !(1..=10000).contains(&auto.economy_threshold_bps) {
+            return Err("routing.auto requires a threshold of 1..10000 bps".into());
+        }
+        let lm = self.auto_lm_studio().ok_or("routing.auto requires lm_studio or a top-level decisions configuration")?;
+        validate_lm_studio(lm, env, auto.mode != AutoMode::Off)
     }
 
     fn validate_limits(&self) -> Result<()> {

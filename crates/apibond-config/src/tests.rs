@@ -6,6 +6,22 @@ fn example() -> Value {
     serde_json::from_str(include_str!("../../../apibond.example.json")).unwrap()
 }
 
+#[test]
+fn binding_priority_accepts_the_full_signed_integer_range() {
+    let mut value = example();
+    assert_eq!(serde_json::from_value::<Config>(value.clone()).unwrap().models["bonded-model"].backends[0].priority, None);
+    for priority in [i64::MIN, 0, i64::MAX] {
+        value["models"]["bonded-model"]["backends"][0]["priority"] = priority.into();
+        let config = Config::parse(&serde_json::to_vec(&value).unwrap(), &ProcessEnv).unwrap();
+        assert_eq!(config.models["bonded-model"].backends[0].priority, Some(priority));
+        assert_eq!(serde_json::to_value(config).unwrap()["models"]["bonded-model"]["backends"][0]["priority"], priority);
+    }
+    for invalid in [Value::from(0.5), Value::from(u64::MAX), Value::from("1")] {
+        value["models"]["bonded-model"]["backends"][0]["priority"] = invalid;
+        assert!(serde_json::from_value::<Config>(value.clone()).is_err());
+    }
+}
+
 /// Ported from the original `configuration_failures_are_explicit`.
 #[test]
 fn configuration_failures_are_explicit() {

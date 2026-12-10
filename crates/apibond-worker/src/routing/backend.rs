@@ -67,11 +67,19 @@ impl Backend {
     }
 
     pub(crate) fn reserve(self: &Arc<Self>) -> Option<BackendGuard> {
+        self.reserve_with_limit(self.config.capacity)
+    }
+
+    pub(crate) fn reserve_speech_control(self: &Arc<Self>) -> Option<BackendGuard> {
+        self.reserve_with_limit(self.config.capacity.saturating_add(crate::service::SPEECH_CONTROL_SLOTS as usize))
+    }
+
+    fn reserve_with_limit(self: &Arc<Self>, limit: usize) -> Option<BackendGuard> {
         let mut circuit = self.circuit.lock();
         if !self.ready.load(Ordering::Relaxed) || !matches!(*circuit, Circuit::Ready | Circuit::TrialAvailable) {
             return None;
         }
-        self.active.fetch_update(Ordering::AcqRel, Ordering::Relaxed, |n| (n < self.config.capacity).then_some(n + 1)).ok()?;
+        self.active.fetch_update(Ordering::AcqRel, Ordering::Relaxed, |n| (n < limit).then(|| n + 1)).ok()?;
         let trial = if matches!(*circuit, Circuit::TrialAvailable) {
             let id = super::next_identity();
             *circuit = Circuit::Trial(id);

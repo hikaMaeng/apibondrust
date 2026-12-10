@@ -42,7 +42,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 async fn serve(config: Config, admin: Option<AdminConfig>, path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "apibond_gateway=info".into())).init();
     if matches!(config.inbound_auth, InboundAuth::None) {
-        tracing::warn!("inbound authentication is explicitly disabled");
+        tracing::info!("no environment-based inbound keys are configured");
     }
     let token = match &config.events.token_env {
         Some(name) => secret(&ProcessEnv, name)?,

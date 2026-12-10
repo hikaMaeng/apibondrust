@@ -1,0 +1,39 @@
+:root {
+  color-scheme: dark;
+  font-family: "Segoe UI Variable", "Segoe UI", "Malgun Gothic", system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+
+  --background: #181818;
+  --sidebar: #1c1c1c;
+  --surface: #1e1e1e;
+  --raised: #222222;
+  --sunken: #171717;
+  --hover: #272727;
+  --selected: #2e2e2e;
+  --overlay: #252525;
+  --separator: #2b2b2b;
+  --line: #333333;
+  --control-border: #404040;
+  --text: #efefef;
+  --muted: #a5a5a5;
+  --secondary: #c6c6c6;
+  --focus: #8bb4f1;
+  --primary: #e7e7e7;
+  --primary-hover: #ffffff;
+  --primary-text: #191919;
+
+  --success-text: #a9d4b8;
+  --success-surface: #252e28;
+  --success-border: #344438;
+  --danger-text: #f4b3aa;
+  --danger-surface: #382626;
+  --danger-border: #523635;
+
+  --radius-control: 8px;
+  --radius-panel: 12px;
+  --text-small: 12px;
+  --text-control: 13px;
+  --text-section: 15px;
+  --font-mono: "Cascadia Mono", Consolas, monospace;
+}

@@ -17,8 +17,8 @@ use apibond_wire::names::PART;
 use axum::body::Body;
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
-use ruvent::Envelope;
 use ruvent_client::producer::Producer;
+use ruvent_contract::Envelope;
 use std::time::Duration;
 
 /// The original's piece size for buffered JSON.
@@ -92,11 +92,11 @@ impl Parts<'_> {
     /// A series is a stream of its own: its parts go on its channel, and its
     /// id (the part store's name for it) is that channel's text.
     fn new_series() -> String {
-        ruvent::Channel::new().to_string()
+        ruvent_contract::Channel::new().to_string()
     }
 
     async fn send(&self, head: &PartHead, bytes: &[u8]) -> Result<(), ApiError> {
-        let channel = head.series.parse::<ruvent::Channel>().map_err(|_| failure(500, "a series id is its channel"))?;
+        let channel = head.series.parse::<ruvent_contract::Channel>().map_err(|_| failure(500, "a series id is its channel"))?;
         let event = Envelope::claimable(channel, PART, head.encode(bytes));
         self.producer.send(event).await.map(|_| ()).map_err(|e| failure(503, format!("event servers refused the request body: {e}")))
     }

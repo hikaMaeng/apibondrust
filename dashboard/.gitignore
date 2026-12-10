@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.turbo/
+.docker/
+coverage/
+*.log
+/work/
+__pycache__/
+/test/*/*headless-browser-test/
+/test/*/*_model-statistics/
+.env
+.env.*
+!apps/*/docker/env.defaults

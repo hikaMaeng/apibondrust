@@ -10,15 +10,26 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+default = ["local"]
+local = [
+    "dep:apibond-config",
+    "dep:apibond-gateway",
+    "dep:apibond-worker",
+    "dep:reqwest",
+    "dep:ruvent",
+    "dep:ruvent-client",
+]
+
 [dependencies]
-apibond-config.workspace = true
-apibond-gateway.workspace = true
-apibond-worker.workspace = true
-ruvent.workspace = true
-ruvent-client.workspace = true
+apibond-config = { workspace = true, optional = true }
+apibond-gateway = { workspace = true, optional = true }
+apibond-worker = { workspace = true, optional = true }
+ruvent = { workspace = true, optional = true }
+ruvent-client = { workspace = true, optional = true, features = ["local"] }
 axum.workspace = true
 tokio.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, optional = true }
 serde_json.workspace = true
 bytes.workspace = true
 futures-util.workspace = true

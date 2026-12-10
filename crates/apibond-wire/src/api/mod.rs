@@ -9,12 +9,21 @@ pub enum Api {
     Anthropic,
     Responses,
     Embeddings,
+    Speech,
+    Transcriptions,
+    Images,
+    Videos,
 }
 
 impl Api {
     /// The provider whose identifiers this family shares (state ownership is per provider).
     pub fn provider(self) -> &'static str {
-        if self == Self::Anthropic { "anthropic" } else { "openai" }
+        match self {
+            Self::Anthropic => "anthropic",
+            Self::Speech => "speech",
+            Self::Videos => "videos",
+            _ => "openai",
+        }
     }
 }
 

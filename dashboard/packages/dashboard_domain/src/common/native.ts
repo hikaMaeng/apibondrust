@@ -1,0 +1,87 @@
+export type ComponentName = "gateway" | "worker" | "server";
+
+export type Component = {
+  name: ComponentName;
+  pid: number | null;
+  port: number | null;
+  release: string | null;
+};
+
+export type Restart = {
+  state: "running" | "succeeded" | "failed";
+  error?: "drain_timeout" | "restart_failed";
+};
+
+export type Probe = {
+  http: number | null;
+  ms: number;
+};
+
+export type ModelBinding = {
+  backend: string;
+  model: string;
+  priority: number;
+  available: boolean | null;
+};
+
+export type ModelRoutes = {
+  state: "verified" | "unverified" | "unavailable";
+  models: { id: string; apis: string[]; bindings: ModelBinding[] | null }[];
+  features?: {
+    auto: { mode: string | null; baseline: string | null; economy: string | null; classifier: string | null } | null;
+    decisions: { model: string | null } | null;
+  };
+};
+
+export type NativeStatus = {
+  components: Component[] | null;
+  gateway: Probe & { observed: number | null };
+  requests: { active: number; queued: number } | null;
+  modelRoutes?: ModelRoutes;
+  restart: Restart | null;
+};
+
+type ModelTest = "responses" | "messages" | "embeddings" | "systemone" | "decisions" | "speech" | "transcriptions" | "images" | "videos";
+type ServiceTest = ModelTest | "voices";
+export const maxTestAudioBytes = 25_000_000;
+
+export type Models = Probe & {
+  ids: string[];
+  chatIds: string[];
+  apiIds?: Partial<Record<ModelTest, string[]>>;
+};
+export type Voices = Probe & { voices: { id: string; name: string | null }[] };
+export type GeneratedImage = { mime: "image/png" | "image/jpeg" | "image/webp"; base64: string };
+export type VideoJob = {
+  id: string;
+  status: "queued" | "in_progress" | "completed" | "failed" | "cancelled";
+  progress?: number;
+  error?: string;
+};
+
+export type TestRequest =
+  | { kind: "connectivity" }
+  | { kind: "chat"; model: string; prompt: string; stream: boolean }
+  | { kind: "responses" | "messages" | "embeddings" | "images" | "videos"; model: string; input: string }
+  | { kind: "systemone" | "decisions"; model: string; input: string; question: string }
+  | { kind: "speech"; model: string; input: string; voice: string }
+  | { kind: "transcriptions"; model: string; fileName: string; audio: string }
+  | { kind: "voices" };
+
+export type TestKind = TestRequest["kind"];
+
+export type TestResult =
+  | { kind: "connectivity"; health: Probe; models: Models }
+  | ({ kind: "chat"; model: string; output: string; frames: number | null;
+       done: boolean; stream: boolean } & Probe)
+  | ({
+      kind: ServiceTest;
+      model: string | null;
+      ok: boolean;
+      output: string;
+      truncated: boolean;
+      audio: string | null;
+      image?: GeneratedImage;
+      video?: VideoJob;
+      timedOut: boolean;
+    } & Probe);

@@ -2,6 +2,7 @@ use super::HostedTool;
 use super::profiles::Profile;
 use crate::Gateway;
 use crate::errors::{ApiError, failure};
+use crate::tokens::Access;
 use axum::body::{Body, to_bytes};
 use axum::extract::Request;
 use axum::http::request::Parts;
@@ -50,7 +51,7 @@ pub(crate) struct ManagedRequest {
 }
 
 impl ManagedRequest {
-    pub(crate) async fn run(self, gw: Arc<Gateway>) -> Result<Response, ApiError> {
+    pub(crate) async fn run(self, gw: Arc<Gateway>, access: &Access) -> Result<Response, ApiError> {
         let Self { protocol, profile, mut parts, data, session, issued, permit, input_budget } = self;
         if let Ok(session) = HeaderValue::from_str(&session) {
             parts.headers.insert("x-apibond-session-id", session);
@@ -60,14 +61,14 @@ impl ManagedRequest {
         if choice == "none" || choice["type"] == "none" {
             drop(input);
             drop(input_budget);
-            let response = crate::dispatch::mcp_round(gw, request(&parts, data)).await?;
+            let response = crate::dispatch::mcp_round(gw, request(&parts, data), access).await?;
             return Ok(keep_permits(response, issued, permit, None));
         }
         let specs = profile.tools().await?;
         if specs.is_empty() {
             drop(input);
             drop(input_budget);
-            let response = crate::dispatch::mcp_round(gw, request(&parts, data)).await?;
+            let response = crate::dispatch::mcp_round(gw, request(&parts, data), access).await?;
             return Ok(keep_permits(response, issued, permit, None));
         }
         let reply_limit = MAX_ROUND_BYTES.min(gw.config.limits.buffered_json_budget_bytes / 8);
@@ -83,7 +84,7 @@ impl ManagedRequest {
             if bytes.len() > gw.config.limits.max_json_bytes {
                 return Err(failure(413, "MCP-augmented inference exceeds the JSON request limit"));
             }
-            let response = crate::dispatch::mcp_round(gw.clone(), request(&parts, bytes.into())).await?;
+            let response = crate::dispatch::mcp_round(gw.clone(), request(&parts, bytes.into()), access).await?;
             if !response.status().is_success() {
                 return Ok(keep_permits(response, issued, permit, Some(reply_budget)));
             }

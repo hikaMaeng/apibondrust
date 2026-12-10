@@ -1,0 +1,26 @@
+{
+  "backends": {
+    "cohere-asr-2b": {
+      "base_url": "http://127.0.0.1:18765/v1",
+      "apis": ["transcriptions"],
+      "capacity": 1,
+      "auth": { "scheme": "none" },
+      "health_path": "/health"
+    },
+    "cohere-asr-nano": {
+      "base_url": "http://127.0.0.1:18766/v1",
+      "apis": ["transcriptions"],
+      "capacity": 1,
+      "auth": { "scheme": "none" },
+      "health_path": "/health"
+    }
+  },
+  "models": {
+    "cohere-transcribe-2.0": {
+      "backends": [{ "backend": "cohere-asr-2b", "model": "cohere-transcribe-2.0" }]
+    },
+    "cohere-transcribe-2.0-nano": {
+      "backends": [{ "backend": "cohere-asr-nano", "model": "cohere-transcribe-2.0-nano" }]
+    }
+  }
+}
