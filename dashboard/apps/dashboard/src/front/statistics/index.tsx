@@ -7,10 +7,11 @@ import { RSC } from "./resource";
 import "./styles.css";
 
 const integer = new Intl.NumberFormat(language);
-const decimal = new Intl.NumberFormat(language, { maximumFractionDigits: 1 });
+const decimal = new Intl.NumberFormat(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const percent = new Intl.NumberFormat(language, { style: "percent", maximumFractionDigits: 1 });
 const millis = new Intl.NumberFormat(language, { style: "unit", unit: "millisecond", unitDisplay: "short" });
 const clock = new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit" });
+const collectionClock = new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const hourAxis = new Intl.DateTimeFormat(language, { month: "numeric", day: "numeric", hour: "numeric" });
 const utcDate = new Intl.DateTimeFormat(language, { month: "short", day: "numeric", timeZone: "UTC" });
 
@@ -134,7 +135,7 @@ export function Statistics() {
   return <div className="surface statistics">
     <div className="page-heading">
       <div><h1>{t[RSC.OPS_STATISTICS_TITLE_TEXT]}</h1>
-        {lastPoll != null && <p>{t[RSC.OPS_STATISTICS_UPDATED_TEXT]} <time dateTime={new Date(lastPoll).toISOString()}>{clock.format(lastPoll)}</time></p>}
+        {lastPoll != null && <p>{t[RSC.OPS_STATISTICS_UPDATED_TEXT]} <time dateTime={new Date(lastPoll).toISOString()}>{collectionClock.format(lastPoll)}</time></p>}
       </div>
       {model && <div className="statistics-period" role="group" aria-label={t[RSC.OPS_STATISTICS_PERIOD_LABEL]}>
         <Button variant="outline" aria-pressed={period === "hour"} onClick={() => setPeriod("hour")}>{t[RSC.OPS_STATISTICS_HOUR_BUTTON]}</Button>

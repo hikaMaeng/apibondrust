@@ -5,15 +5,15 @@ const LIMIT: usize = 4096;
 
 #[derive(Clone, Copy)]
 pub(super) enum Format {
-    Chat,
+    Chat { single_completion: bool },
     Responses,
     Messages,
 }
 
 impl Format {
-    pub(super) fn for_path(path: &str) -> Option<Self> {
+    pub(super) fn for_path(path: &str, single_completion: bool) -> Option<Self> {
         match path {
-            "/v1/chat/completions" => Some(Self::Chat),
+            "/v1/chat/completions" => Some(Self::Chat { single_completion }),
             "/v1/responses" => Some(Self::Responses),
             "/v1/messages" => Some(Self::Messages),
             _ => None,
@@ -67,10 +67,15 @@ impl Tail {
     pub(super) fn read(mut self) -> Usage {
         let bytes = self.bytes.make_contiguous();
         if !self.stream {
-            let tokens = if self.clipped { count_json_suffix(self.format, bytes) } else { serde_json::from_slice(bytes).ok().and_then(|value| count(self.format, &value)) };
+            let tokens = if self.clipped {
+                count_json_suffix(self.format, bytes)
+            } else {
+                serde_json::from_slice(bytes).ok().and_then(|value| count(self.format, &value).or_else(|| timing_count(self.format, &value, "chat.completion")))
+            };
             return Usage { tokens, ..Usage::default() };
         }
         let mut result = Usage::default();
+        let mut timed_tokens = None;
         let mut data = Vec::new();
         let mut discard = self.clipped;
         // An SSE event is dispatched only after its terminating blank line.
@@ -79,13 +84,16 @@ impl Tail {
             let line = line.strip_suffix(b"\r").unwrap_or(line);
             if line.is_empty() {
                 if !discard {
-                    if matches!(self.format, Format::Chat) && data == b"[DONE]" {
+                    if matches!(self.format, Format::Chat { .. }) && data == b"[DONE]" {
                         result.ended = true;
                     } else if let Ok(value) = serde_json::from_slice::<Value>(&data) {
                         let event_type = value["type"].as_str();
                         result.failed |= matches!(event_type, Some("error" | "response.failed")) || value["error"].is_object();
                         let sample = match (self.format, event_type) {
-                            (Format::Chat, _) => count(self.format, &value),
+                            (Format::Chat { .. }, _) => {
+                                timed_tokens = timing_count(self.format, &value, "chat.completion.chunk").or(timed_tokens);
+                                count(self.format, &value)
+                            }
                             (Format::Responses, Some("response.completed" | "response.incomplete")) => {
                                 result.ended = true;
                                 count(self.format, &value["response"])
@@ -109,6 +117,7 @@ impl Tail {
                 data.extend_from_slice(part.strip_prefix(b" ").unwrap_or(part));
             }
         }
+        result.tokens = result.tokens.or(timed_tokens);
         result
     }
 }
@@ -131,10 +140,23 @@ fn count_json_suffix(format: Format, bytes: &[u8]) -> Option<u64> {
 
 fn count(format: Format, value: &Value) -> Option<u64> {
     let key = match format {
-        Format::Chat => "completion_tokens",
+        Format::Chat { .. } => "completion_tokens",
         Format::Responses | Format::Messages => "output_tokens",
     };
     value["usage"][key].as_u64()
+}
+
+// Some compatible servers report a completed choice's decoded token count
+// in timings even when the client did not ask for an OpenAI usage chunk.
+fn timing_count(format: Format, value: &Value, object: &str) -> Option<u64> {
+    if !matches!(format, Format::Chat { single_completion: true }) || value["object"] != object {
+        return None;
+    }
+    let [choice] = value["choices"].as_array()?.as_slice() else { return None };
+    if choice["index"].as_u64() != Some(0) || choice["finish_reason"].as_str()?.is_empty() {
+        return None;
+    }
+    value["timings"]["predicted_n"].as_u64()
 }
 
 #[cfg(test)]
@@ -143,7 +165,7 @@ mod tests {
 
     #[test]
     fn chat_usage_can_span_chunks_and_precede_done() {
-        let mut tail = Tail::new(Format::Chat, "text/event-stream; charset=utf-8").unwrap();
+        let mut tail = Tail::new(Format::Chat { single_completion: true }, "text/event-stream; charset=utf-8").unwrap();
         tail.append(&vec![b'x'; LIMIT * 2]);
         tail.append(b"\r\n\r\ndata: {\"choices\":[],\"us");
         tail.append(b"age\":{\"completion_tokens\":31}}\r\n\r\ndata: [DONE]\r\n\r\n");
@@ -164,9 +186,24 @@ mod tests {
 
     #[test]
     fn incomplete_event_does_not_supply_usage() {
-        let mut tail = Tail::new(Format::Chat, "text/event-stream").unwrap();
+        let mut tail = Tail::new(Format::Chat { single_completion: true }, "text/event-stream").unwrap();
         tail.append(b"data: {\"usage\":{\"completion_tokens\":31}}\n");
         assert_eq!(tail.read(), Usage::default());
+    }
+
+    #[test]
+    fn explicit_usage_takes_precedence_over_a_terminal_timing_count() {
+        let mut tail = Tail::new(Format::Chat { single_completion: true }, "text/event-stream").unwrap();
+        tail.append(b"data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"finish_reason\":\"stop\"}],\"timings\":{\"predicted_n\":4}}\n\n");
+        tail.append(b"data: {\"choices\":[],\"usage\":{\"completion_tokens\":3}}\n\ndata: [DONE]\n\n");
+        assert_eq!(tail.read().tokens, Some(3));
+    }
+
+    #[test]
+    fn a_partial_timing_sample_is_not_used() {
+        let mut tail = Tail::new(Format::Chat { single_completion: true }, "text/event-stream").unwrap();
+        tail.append(b"data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"finish_reason\":null}],\"timings\":{\"predicted_n\":2}}\n\ndata: [DONE]\n\n");
+        assert_eq!(tail.read().tokens, None);
     }
 
     #[test]
@@ -174,10 +211,10 @@ mod tests {
         let content = "x".repeat(LIMIT * 2);
         let valid = serde_json::json!({"content": content, "usage": {"completion_tokens": 31}});
         let nested = serde_json::json!({"content": content, "z": {"usage": {"completion_tokens": 88}}});
-        let mut tail = Tail::new(Format::Chat, "application/json").unwrap();
+        let mut tail = Tail::new(Format::Chat { single_completion: true }, "application/json").unwrap();
         tail.append(&serde_json::to_vec(&valid).unwrap());
         assert_eq!(tail.read().tokens, Some(31));
-        let mut tail = Tail::new(Format::Chat, "application/json").unwrap();
+        let mut tail = Tail::new(Format::Chat { single_completion: true }, "application/json").unwrap();
         tail.append(&serde_json::to_vec(&nested).unwrap());
         assert_eq!(tail.read().tokens, None);
     }

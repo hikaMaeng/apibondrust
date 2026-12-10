@@ -14,9 +14,9 @@ Requests enter the statistics once Apibond validates a configured model alias on
 
 - Success rate is successful responses divided by successful and failed responses. The denominator includes 429 and stream failures. Other 4xx responses and cancellations have their own counters.
 - First response measures the first nonempty body frame. Completion measures the full request. Both percentiles are estimated from latency buckets.
-- Output speed uses the sum of reported output tokens divided by the sum of durations for the same requests. Today's total and token coverage count observed usage. Missing usage has no numeric sample. Hosted MCP responses have no token sample because the final round can omit earlier rounds.
+- Output speed uses the sum of reported output tokens divided by the sum of durations for the same requests. Today's total and token coverage count observed usage. For a single Chat Completions choice, the reader uses the final `timings.predicted_n` if standard usage is absent. Hosted MCP responses have no token sample because the final round can omit earlier rounds.
 - The [usage reader](../../../../crates/apibond-gateway/src/telemetry/usage.rs) reads up to 4 KiB of existing uncompressed Chat Completions, Responses, and Messages responses. It exports scalar usage only. Large terminal events, compressed bodies, and upstreams that omit usage can lower coverage. The gateway sends the original request and response frames as usual.
 
 ## Screen
 
-The [Statistics view](../src/front/statistics/index.tsx) shows the selected model, period charts, backend breakdown, and UTC daily success. Empty periods have gaps in the charts.
+The [Statistics view](../src/front/statistics/index.tsx) shows the selected model, period charts, backend breakdown, and UTC daily success. The last collection time includes seconds, and output rates use two decimal places. Empty periods have gaps in the charts.

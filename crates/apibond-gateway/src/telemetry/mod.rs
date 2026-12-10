@@ -63,9 +63,9 @@ pub(crate) struct Observation {
 }
 
 impl Observation {
-    pub(crate) fn model(&mut self, model: &str, path: &str) {
+    pub(crate) fn model(&mut self, model: &str, path: &str, single_completion: bool) {
         self.model = Some(model.to_owned());
-        self.format = Format::for_path(path);
+        self.format = Format::for_path(path, single_completion);
     }
 
     pub(crate) fn hosted_tools(&mut self) {
@@ -268,7 +268,7 @@ mod tests {
         buffer.enable();
         drop(buffer.observe().unwrap());
         let mut observation = buffer.observe().unwrap();
-        observation.model("fixture", "/v1/chat/completions");
+        observation.model("fixture", "/v1/chat/completions", true);
         drop(observation);
         let records = buffer.drain();
         assert_eq!(records.len(), 1);

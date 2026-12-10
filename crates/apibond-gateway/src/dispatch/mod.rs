@@ -241,7 +241,7 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
     if method == Method::POST && resource.is_none() && path != "/v1/messages/batches"
         && let (Some(observation), Some(model)) = (observation.as_deref_mut(), alias.as_deref())
     {
-        observation.model(model, &path);
+        observation.model(model, &path, meta.single_completion);
     }
     let auto_score_bps = if auto.is_some() {
         let body = inspected_body.as_ref().ok_or_else(|| failure(400, "auto requires an inspected JSON body"))?;

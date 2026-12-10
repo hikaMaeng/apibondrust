@@ -64,6 +64,7 @@ pub struct Metadata {
     pub capabilities: Vec<Capability>,
     pub batch_models: Vec<BatchModel>,
     pub store: bool,
+    pub single_completion: bool,
 }
 
 impl Metadata {
@@ -132,6 +133,7 @@ fn inspect_body(body: &Bytes, user_fallback: bool, native_state: bool) -> Result
     }
     if native_state {
         meta.store = root.get("store").is_some_and(|value| value.get() == "true");
+        meta.single_completion = root.get("n").is_none_or(|value| matches!(value.get(), "1" | "null"));
         for key in ["conversation", "container", "previous_message_id"] {
             if let Some(raw) = root.get(key).filter(|v| v.get() != "null") {
                 if raw.get().starts_with('{') {
