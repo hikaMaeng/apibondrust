@@ -1697,8 +1697,8 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "ruvent"
-version = "0.1.0"
-source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.1.0#13752f39b16bc6036e8a47934cd7ab195e1a2545"
+version = "0.2.1"
+source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.2.1#e6e6a4f96bbe5a2cf77e1a974ed28b99be3330f4"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1710,8 +1710,8 @@ dependencies = [
 
 [[package]]
 name = "ruvent-client"
-version = "0.1.0"
-source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.1.0#13752f39b16bc6036e8a47934cd7ab195e1a2545"
+version = "0.2.1"
+source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.2.1#e6e6a4f96bbe5a2cf77e1a974ed28b99be3330f4"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1725,8 +1725,8 @@ dependencies = [
 
 [[package]]
 name = "ruvent-contract"
-version = "0.1.0"
-source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.1.0#13752f39b16bc6036e8a47934cd7ab195e1a2545"
+version = "0.2.1"
+source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.2.1#e6e6a4f96bbe5a2cf77e1a974ed28b99be3330f4"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1737,8 +1737,8 @@ dependencies = [
 
 [[package]]
 name = "ruvent-protocol"
-version = "0.1.0"
-source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.1.0#13752f39b16bc6036e8a47934cd7ab195e1a2545"
+version = "0.2.1"
+source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.2.1#e6e6a4f96bbe5a2cf77e1a974ed28b99be3330f4"
 dependencies = [
  "bytes",
  "ruvent-contract",
@@ -1747,8 +1747,8 @@ dependencies = [
 
 [[package]]
 name = "ruvent-proxy"
-version = "0.1.0"
-source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.1.0#13752f39b16bc6036e8a47934cd7ab195e1a2545"
+version = "0.2.1"
+source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.2.1#e6e6a4f96bbe5a2cf77e1a974ed28b99be3330f4"
 dependencies = [
  "ruvent-client",
  "ruvent-contract",

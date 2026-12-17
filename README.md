@@ -21,7 +21,7 @@ OpenAI Chat, Anthropic Messages, Responses, Embeddings 요청을 여러 추론 �
 
 ## 받아서 빌드하기
 
-Rust 1.95 이상이 필요하다. Cargo는 ruvent의 `v0.1.0` 태그에서 크레이트를 받는다.
+Rust 1.95 이상이 필요하다. Cargo는 ruvent의 `v0.2.1` 태그에서 크레이트를 받는다.
 
 ```sh
 git clone https://github.com/hikaMaeng/apibondrust
@@ -34,7 +34,7 @@ cargo build --release --locked
 이벤트 서버, 워커, 게이트웨이 순서로 띄운다. 워커와 게이트웨이는 같은 설정 파일을 쓴다.
 
 ```sh
-cargo install --git https://github.com/hikaMaeng/ruvent.git --tag v0.1.0 --locked ruvent-server
+cargo install --git https://github.com/hikaMaeng/ruvent.git --tag v0.2.1 --locked ruvent-server
 ruvent-server deploy/ruvent-server.example.json
 # 워커와 게이트웨이는 각각 다른 터미널에서 실행한다.
 APIBOND_EVENTS_TOKEN=apibond-secret-change-me target/release/apibond-worker  --config apibond.example.json

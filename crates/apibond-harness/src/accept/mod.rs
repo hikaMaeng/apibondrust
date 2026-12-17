@@ -288,11 +288,27 @@ async fn backend_down(w: &mut World) -> Value {
 
 async fn server_restart(w: &mut World) -> Value {
     const N: usize = 20;
-    let calls: Vec<_> =
-        (0..N).map(|i| w.post("/v1/chat/completions", json!({"model":"bonded-model","delay_ms":2500,"tag":format!("restart-{i}")})).header("x-session-id", format!("r{i}")).send()).collect();
+    // Lost dispatches may never arrive. Bound only this probe, including reads
+    // after the HTTP head, and allow both 20 s stop and startup windows.
+    const OBSERVATION: Duration = Duration::from_secs(45);
+    let calls = (0..N)
+        .map(|i| {
+            let request = w.post("/v1/chat/completions", json!({"model":"bonded-model","delay_ms":2500,"tag":format!("restart-{i}")})).header("x-session-id", format!("r{i}")).timeout(OBSERVATION);
+            async move {
+                let reply = request.send().await?;
+                let status = reply.status().as_u16();
+                reply.bytes().await.map(|_| status)
+            }
+        })
+        .collect::<Vec<_>>();
     let started = Instant::now();
     let in_flight = tokio::spawn(join_all(calls));
-    let stream = tokio::spawn(w.post("/v1/chat/completions", json!({"model":"bonded-model","stream":true,"events":1500,"tag":"restart-stream"})).send());
+    let request = w.post("/v1/chat/completions", json!({"model":"bonded-model","stream":true,"events":1500,"tag":"restart-stream"})).timeout(OBSERVATION);
+    let stream = tokio::spawn(async move {
+        let response = request.send().await?;
+        let status = response.status().as_u16();
+        Ok::<_, reqwest::Error>((status, response.text().await))
+    });
     tokio::time::sleep(Duration::from_millis(800)).await;
     let (address, proc) = &mut w.servers[0];
     let address = address.clone();
@@ -301,29 +317,19 @@ async fn server_restart(w: &mut World) -> Value {
     w.start_server(0);
     let listening = procs::wait_port(&address, Duration::from_secs(20)).await;
     let up_at = started.elapsed().as_millis() as u64;
-    let replies = in_flight.await.unwrap_or_default();
-    let mut statuses = Vec::new();
-    for reply in replies {
-        match reply {
-            Ok(r) => {
-                statuses.push(r.status().as_u16());
-                let _ = r.bytes().await;
-            }
-            Err(_) => statuses.push(0),
-        }
-    }
-    let answered_200 = statuses.iter().filter(|s| **s == 200).count();
+    let replies = in_flight.await.expect("restart probe");
+    let answered_200 = replies.iter().filter(|reply| matches!(reply, Ok(200))).count();
+    let timeouts = replies.iter().filter(|reply| reply.as_ref().is_err_and(reqwest::Error::is_timeout)).count();
     let executions: Vec<usize> = (0..N).map(|i| w.tagged(&format!("restart-{i}"))).collect();
     let total_executions: usize = executions.iter().sum();
     let stream_outcome = match stream.await {
-        Ok(Ok(r)) => {
-            let status = r.status().as_u16();
-            match r.text().await {
-                Ok(text) => json!({ "status": status, "body": "complete", "events_received": text.lines().filter(|l| l.starts_with("data: {\"index\"")).count() }),
-                Err(e) => json!({ "status": status, "body": format!("cut: {e}") }),
-            }
+        Ok(Ok((status, Ok(text)))) => {
+            let received = text.lines().filter(|l| l.starts_with("data: {\"index\"")).count();
+            let complete = received == 1500 && text.ends_with("data: [DONE]\n\n");
+            json!({ "status": status, "body": if complete { "complete" } else { "incomplete" }, "events_received": received })
         }
-        Ok(Err(e)) => json!({ "error": e.to_string() }),
+        Ok(Ok((status, Err(e)))) => json!({ "status": status, "body": format!("cut: {e}"), "timeout": e.is_timeout() }),
+        Ok(Err(e)) => json!({ "error": e.to_string(), "timeout": e.is_timeout() }),
         Err(e) => json!({ "error": e.to_string() }),
     };
     // Observation: a new request right after the restart. A graceful stop sends
@@ -331,7 +337,7 @@ async fn server_restart(w: &mut World) -> Value {
     // (plan v4.7 S20, ceiling 1 s), so with one server new registrations wait
     // at most that long. (Under v4.6 the ceiling after `draining` was 30 s.)
     let fresh_started = Instant::now();
-    let fresh = w.post("/v1/chat/completions", json!({"model":"bonded-model"})).send().await.map(|r| r.status().as_u16()).unwrap_or(0);
+    let fresh = w.post("/v1/chat/completions", json!({"model":"bonded-model"})).timeout(OBSERVATION).send().await.map(|r| r.status().as_u16()).unwrap_or(0);
     let fresh_ms = fresh_started.elapsed().as_millis() as u64;
     let fresh_since_up = started.elapsed().as_millis() as u64 - up_at;
     record(
@@ -343,6 +349,8 @@ async fn server_restart(w: &mut World) -> Value {
         "요청 진행 중 이벤트 서버 정상 재시작: 종료 코드 0, 재실행 0. 결과 수는 관찰(결과 보존은 워커의 일, 계획 v4.8)",
         json!({
             "in_flight_calls": N,
+            "observation_seconds": OBSERVATION.as_secs(),
+            "in_flight_timeouts": timeouts,
             "server_exit_code": exit,
             "server_stopped_at_ms": down_at,
             "server_listening_again": listening,
@@ -356,7 +364,7 @@ async fn server_restart(w: &mut World) -> Value {
             "stream_backend_executions": w.tagged("restart-stream"),
             "new_request_after_restart (observation)": { "status": fresh, "latency_ms": fresh_ms, "sent_ms_after_server_up": fresh_since_up - fresh_ms },
         }),
-        exit == Some(0) && listening && total_executions == N,
+        exit == Some(0) && listening && executions.iter().all(|&count| count == 1),
     )
 }
 

@@ -4,12 +4,12 @@ apibond는 전용 ruvent 이벤트 서버와 워커, 게이트웨이를 한 릴�
 
 ## 릴리스 만들기
 
-apibondrust 루트에서 실행한다. 게이트웨이와 워커는 `Cargo.lock`으로 빌드하고, 이벤트 서버는 ruvent `v0.1.0` 태그로 설치한다.
+apibondrust 루트에서 실행한다. 게이트웨이와 워커는 `Cargo.lock`으로 빌드하고, 이벤트 서버는 ruvent `v0.2.1` 태그로 설치한다.
 
 ~~~powershell
 $releaseName = "apibond-20261202-1"
 cargo build --locked --release -p apibond-gateway -p apibond-worker --target-dir target/apibond-release-app
-cargo install --git https://github.com/hikaMaeng/ruvent.git --tag v0.1.0 --locked --root target/apibond-release-server ruvent-server
+cargo install --git https://github.com/hikaMaeng/ruvent.git --tag v0.2.1 --locked --root target/apibond-release-server ruvent-server
 python deploy/package-live.py $releaseName --app-bin-dir target/apibond-release-app/release --server-exe target/apibond-release-server/bin/ruvent-server.exe
 ~~~
 
@@ -42,7 +42,17 @@ python deploy/apibond-live.py restart
 
 ## 업그레이드와 복구
 
-기존 설정과 저널의 복사본, 직전 릴리스를 확보한다. 이벤트 서버를 바꿀 때는 저널 복사본으로 새 서버와 직전 서버가 모두 기동되는지 확인한다. 소비자만 교체할 때는 전용 이벤트 서버를 계속 띄운 채 앱을 교체한다.
+기존 설정과 저널의 복사본, 직전 릴리스를 확보한다. 이벤트 서버를 바꿀 때는 저널 복사본으로 새 서버와 직전 서버가 모두 기동되는지 확인한다.
+
+교체 전에 게이트웨이로 들어오는 새 요청을 막고 진행 중인 응답이 끝날 때까지 기다린다. 저널은 미처리 요청을 복구하지만 이미 발송한 응답 조각과 종료 신호는 보관하지 않는다. 스트리밍 도중 이벤트 서버를 재시작해 잃어버린 조각은 재연결해도 돌아오지 않는다.
+
+이벤트 서버와 워커, 게이트웨이를 모두 새 릴리스로 교체할 때는 다음 명령을 쓴다.
+
+~~~powershell
+python deploy/apibond-live.py restart --release $releaseName
+~~~
+
+이벤트 서버를 그대로 두고 워커와 게이트웨이만 교체할 때는 범위를 `apps`로 지정한다.
 
 ~~~powershell
 python deploy/apibond-live.py restart --component apps --release $releaseName
