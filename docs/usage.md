@@ -4,7 +4,7 @@
 
 1. `ruvent-server` 하나 이상(ruvent 저장소). 예시: [deploy/ruvent-server.example.json](../deploy/ruvent-server.example.json).
    * `apibond` 자격으로 등록·착수·완료·삭제·구독을 허용한다(권한은 메서드 단위뿐, ruvent 계획 9.15). 채널과 타입은 설정에 없다: 채널은 요청마다 게이트웨이가 정하는 UUIDv7이고, 타입 번호는 `apibond-wire::names`가 정한다.
-   * 저널이 있어야 `CALL`과 `PART`가 재시작을 넘는다. 발송(`CANCEL`, `FRAGMENT`, `OUTCOME`)은 저널에 쓰이지 않는다.
+   * 이벤트 서버는 메모리만 쓴다(ruvent 0.3.0). 재시작하면 대기 중인 `CALL`과 `PART`가 사라지며, 그 요청은 `call_deadline_ms`(기본 10분)까지 답을 기다린다. 설정에 `journal`, `durability`, `storage`, `server_id`가 남아 있으면 서버가 시작을 거부한다.
 2. `apibond-worker --config apibond.json` 하나(라우팅 권한, 계획 D3).
 3. `apibond-gateway --config apibond.json` 하나 이상. 상태가 없으므로 앞단 고정이 필요 없다.
 

@@ -57,12 +57,12 @@ def watch(handle, ticket):
         return
     manager = Path(job["manager"])
     live = Path(job["live"])
-    # Retry availability only. A rejected journal, changed installation or a
+    # Retry availability only. A changed installation or a
     # failed start is never retried by this generation.
     for delay in (1, 2, 4, 8, 15, 30, 60, 120):
         time.sleep(delay)
         try:
-            if volume(live) != job["live_volume"] or (job["component"] == "server" and volume(job["journal"]) != job["journal_volume"]):
+            if volume(live) != job["live_volume"]:
                 record(home, "blocked", reason="volume mismatch", **details)
                 return
             if any(digest(manager.with_name(name)) != sha for name, sha in job["scripts"].items()):

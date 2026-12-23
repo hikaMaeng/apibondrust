@@ -13,7 +13,7 @@ OpenAI Chat, Anthropic Messages, Responses, Embeddings 요청을 여러 추론 �
 | --- | --- |
 | `apibond-gateway` | 클라이언트의 HTTP 요청을 받는 프록시. 요청마다 UUIDv7 채널을 만들어 먼저 구독한 뒤 그 채널에 요청을 착수용 이벤트로 등록한 뒤 같은 채널로 오는 조각을 클라이언트에 그대로 흘림 |
 | `apibond-worker` | 타입으로 참여한 워커. 착수하는 순간 세션 표와 부하를 보고 추론 서버를 고른다. 응답은 조각 단위로 같은 채널에 발송 |
-| `ruvent-server` | 이벤트 서버(ruvent 저장소의 실행 파일). 8 MiB를 넘는 요청 본문은 4 MiB 조각으로 나뉘어 저널에 기록 |
+| `ruvent-server` | 이벤트 서버(ruvent 저장소의 실행 파일). 메모리에만 두며 재시작하면 받은 이벤트를 모두 잊음 |
 
 게이트웨이는 여러 대로 띄울 수 있다. 세션과 리소스 소유권을 기록하는 워커 서버는 한 대를 전제로 한다.
 게이트웨이는 응답 조각을 번호순으로 재조립하고, 워커는 요청 본문 시리즈의 조각을 인덱스로 모은다.
@@ -21,7 +21,7 @@ OpenAI Chat, Anthropic Messages, Responses, Embeddings 요청을 여러 추론 �
 
 ## 받아서 빌드하기
 
-Rust 1.95 이상이 필요하다. Cargo는 ruvent의 `v0.2.1` 태그에서 크레이트를 받는다.
+Rust 1.95 이상이 필요하다. Cargo는 ruvent의 `v0.3.0` 태그에서 크레이트를 받는다.
 
 ```sh
 git clone https://github.com/hikaMaeng/apibondrust
@@ -34,7 +34,7 @@ cargo build --release --locked
 이벤트 서버, 워커, 게이트웨이 순서로 띄운다. 워커와 게이트웨이는 같은 설정 파일을 쓴다.
 
 ```sh
-cargo install --git https://github.com/hikaMaeng/ruvent.git --tag v0.2.1 --locked ruvent-server
+cargo install --git https://github.com/hikaMaeng/ruvent.git --tag v0.3.0 --locked ruvent-server
 ruvent-server deploy/ruvent-server.example.json
 # 워커와 게이트웨이는 각각 다른 터미널에서 실행한다.
 APIBOND_EVENTS_TOKEN=apibond-secret-change-me target/release/apibond-worker  --config apibond.example.json
@@ -59,7 +59,7 @@ cargo test --workspace
 | 원본 대비 측정(2026-11-25) | 1 KiB, 동시 64: p50 1.311 → 1.857 ms, 처리량 25572 → 20472 req/s. 16 MiB, 동시 64: 처리량 57.7 → 13.3 req/s | `tests/reports/performance/20261125_220425-compare.md` |
 
 큰 본문에서 느린 이유는 원본이 본문을 상위 서버로 바로 흘리는 데 비해, 여기서는 게이트웨이 → 이벤트 서버 → 워커로 옮기고
-8 MiB가 넘으면 조각으로 나눠 저널에 쓰기 때문이다. 단계별 시간은 재지 않았다. 인수 시험과 측정을 돌리는 방법은
+8 MiB가 넘으면 조각으로 나누기 때문이다. 위 측정값은 이벤트 서버가 저널을 쓰던 때의 것이다. 단계별 시간은 재지 않았다. 인수 시험과 측정을 돌리는 방법은
 [docs/testing.md](docs/testing.md)에 있다.
 
 ## 문서

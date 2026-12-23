@@ -42,8 +42,7 @@ def main():
         shutil.copytree(args.release, release)
         app = manager["read_json"](ROOT / "apibond.example.json")
         server = manager["read_json"](ROOT / "deploy/ruvent-server.example.json")
-        journal = live / "journal"
-        server.update(listen=f"127.0.0.1:{port()}", journal=str(journal))
+        server.update(listen=f"127.0.0.1:{port()}")
         token = secrets.token_hex(32)
         server["credentials"][0]["token"] = token
         app["listen"] = f"127.0.0.1:{port()}"
@@ -60,11 +59,6 @@ def main():
             r.start(r.targets(("server",), "test"))
             r.stop(("server",))
             guard.protect(r, home)
-            saved_path = r.state["protection"]["journal"]
-            r.state["protection"]["journal"] = saved_path.swapcase()
-            guard.validate_location(r)
-            r.state["protection"]["journal"] = saved_path
-            print("PASS Windows path case with matching volume and journal identity")
             r.start(r.targets(manager["COMPONENTS"], "test"))
             before = r.state["processes"].copy()
             failed = before["server"]
@@ -110,34 +104,14 @@ def main():
             time.sleep(2)
             assert not runtime().state["processes"] and not manager["listeners"](r.ports["server"])
             print("PASS planned stop")
-            def blocked(reason):
-                try:
-                    guard.preflight(r, release / "ruvent-server.exe", False)
-                except (RuntimeError, OSError) as error:
-                    print("PASS blocked", reason, str(error)[:90])
-                    return
-                raise AssertionError(reason)
             valid = r.state["protection"].copy()
-            r.state["protection"]["journal_volume"] = "other"
-            blocked("wrong disk")
+            r.state["protection"]["home_volume"] = "other"
+            try:
+                guard.validate_location(r)
+                raise AssertionError("wrong disk")
+            except RuntimeError as error:
+                print("PASS blocked wrong disk", error)
             r.state["protection"] = valid
-            marker = journal / ".apibond-id"
-            marker.write_text("other", encoding="ascii")
-            blocked("wrong journal")
-            marker.write_text(valid["id"], encoding="ascii")
-            with manager["locked"](journal / "lock"):
-                blocked("lock held")
-            checkpoint = journal / "checkpoint.ckpt"
-            original = checkpoint.read_bytes()
-            checkpoint.write_bytes(original[:-1])
-            blocked("damaged checkpoint")
-            checkpoint.write_bytes(original)
-            last = max(journal.glob("*.seg"))
-            original = last.read_bytes()
-            last.write_bytes(original + b"\x01\x02")
-            blocked("torn tail")
-            assert last.read_bytes() == original + b"\x01\x02"
-            last.write_bytes(original)
             r.state.update(monitors={"server":{"created": failed["created"]}}, recoveries={"server":[time.time()] * 2})
             r.state["processes"]["server"] = failed
             try:

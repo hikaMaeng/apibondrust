@@ -2,7 +2,7 @@
 
 2026-12-23에 APIBOND 운영 서버와 대시보드를 헬리오스 Windows로 이전했다. 공개 주소는 [API](https://apibond.neurondev.net/v1), [대시보드](https://apibond.neurondev.net/admin/)이다.
 
-운영 폴더는 `C:\Users\USER\Desktop\APIBond`이며 실행 파일은 `app`, 예약 작업 스크립트는 `ops`, 출력 로그는 `logs`에 있다. Ruvent 저널과 별도 볼륨의 `D:\APIBond-Recovery`에서 프로세스 감시와 복구 기록을 관리한다.
+운영 폴더는 `C:\Users\USER\Desktop\APIBond`이며 실행 파일은 `app`, 예약 작업 스크립트는 `ops`, 출력 로그는 `logs`에 있다. 운영 폴더와 다른 볼륨의 `D:\APIBond-Recovery`에서 프로세스 감시와 복구 기록을 관리한다.
 
 ## 개발 후 배포
 
@@ -34,6 +34,8 @@ powershell -NoProfile -File .\deploy\helios\Deploy-Helios.ps1
 
 기능별 시험은 개발 과정에서 수행하며 화면 수정이 있으면 배포 후 실제 운영 페이지에서 브라우저로 확인한다. 완료 보고에는 Git SHA, 배포 ID, 자동 시험 결과와 변경 기능의 확인 결과를 남긴다.
 
+Ruvent 0.3.0은 저널이 없다. 0.3.0을 처음 배포할 때 단계 7에서 `ruvent-server.json`의 저널 항목을 지우고, 이전 코드로 복구하면 백업한 설정을 되돌린다. 리허설은 설정을 바꾸지 않는다.
+
 ## 상태 확인과 재개
 
 ```powershell
@@ -53,7 +55,7 @@ powershell -NoProfile -File .\deploy\helios\Deploy-Helios.ps1
 
 헬리오스의 `APIBond-Deploy-<배포-ID>` 예약 작업이 SSH 접속 종료 후에도 배포를 수행한다. `APIBond-Deployment-Recovery`가 부팅 시와 5분마다 `deployments/active.json`을 확인해 중단된 배포를 최대 세 번 실행한다. 코드 교체 도중 중단되면 이전 코드와 릴리스로 복구한다. 새 코드 기동을 시작한 뒤에는 현재 운영 데이터를 사용해 같은 릴리스를 다시 기동한다. 재시도 한도에 도달하면 `status.json`과 실제 프로세스를 확인하고 원인을 수정한 뒤 같은 예약 작업을 재개한다.
 
-백업에는 운영 설정, 암호화된 자격 증명, Ruvent 저널, 로그인 세션 및 텔레메트리 SQLite가 포함된다. 저널은 복사본 해시를 대조하고 SQLite는 `quick_check`로 검증한다. 배포는 기존 데이터 폴더에서 실행하며 새 릴리스 ZIP에는 코드만 담는다. 운영 백업의 자격 파일은 출력하거나 Git에 추가하지 않는다.
+백업에는 운영 설정, 암호화된 자격 증명, Ruvent 0.2 설치의 저널, 로그인 세션 및 텔레메트리 SQLite가 포함된다. 저널은 복사본 해시를 대조하고 SQLite는 `quick_check`로 검증한다. 배포는 기존 데이터 폴더에서 실행하며 새 릴리스 ZIP에는 코드만 담는다. 운영 백업의 자격 파일은 출력하거나 Git에 추가하지 않는다.
 
 ## 실행 구성
 

@@ -6,15 +6,13 @@ use std::path::Path;
 pub const TOKEN: &str = "apibond-harness-token";
 pub const TOKEN_ENV: &str = "APIBOND_EVENTS_TOKEN";
 
-/// One `ruvent-server`: a journal (calls and parts survive a restart), one
+/// One `ruvent-server`: memory only (a restart forgets every event), one
 /// service credential for both apibond programs. A grant is methods only;
 /// channels and types appear nowhere: every request is a UUIDv7 channel of
 /// its own, and the server has no per-type settings (ruvent plan 9.15).
-pub fn event_server(listen: &str, data: &Path) -> Value {
+pub fn event_server(listen: &str) -> Value {
     json!({
         "listen": listen,
-        "journal": data.join("journal").to_string_lossy(),
-        "durability": "scheduled",
         "credentials": [{
             "name": "apibond",
             "token": TOKEN,

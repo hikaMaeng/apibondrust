@@ -62,7 +62,7 @@ impl World {
         let dir = self.work.join(format!("server{index}"));
         std::fs::create_dir_all(&dir).expect("server dir");
         let config = dir.join("server.json");
-        configs::write(&config, &configs::event_server(address, &dir));
+        configs::write(&config, &configs::event_server(address));
         let log = dir.join("server.log");
         *proc = Some(procs::start_interruptible(&format!("ruvent-server-{index}"), &self.bins.server, config.to_str().expect("utf-8 path"), &log));
     }
@@ -170,7 +170,8 @@ pub async fn run(bins: Bins, work: PathBuf) -> Value {
     w.start_worker();
     w.start_gateway();
     assert!(w.ready().await, "the stack did not become ready");
-    let configs_used = json!({ "event_server": configs::event_server(&w.servers[0].0, &work.join("server0")), "apibond": serde_json::from_slice::<Value>(&std::fs::read(&w.config).unwrap_or_default()).unwrap_or(Value::Null) });
+    let configs_used =
+        json!({ "event_server": configs::event_server(&w.servers[0].0), "apibond": serde_json::from_slice::<Value>(&std::fs::read(&w.config).unwrap_or_default()).unwrap_or(Value::Null) });
 
     results.push(normal(&w).await);
     results.push(streaming(&w).await);
@@ -342,11 +343,10 @@ async fn server_restart(w: &mut World) -> Value {
     let fresh_since_up = started.elapsed().as_millis() as u64 - up_at;
     record(
         "이벤트 서버 정상 재시작",
-        // The result is a dispatch on the request's channel now: keeping it
-        // across an event-server restart is the worker's business, not the event
-        // server's (user decision, plan v4.8). What the server still owes: a graceful
-        // restart keeps the claims, so nothing runs twice. Results are observed.
-        "요청 진행 중 이벤트 서버 정상 재시작: 종료 코드 0, 재실행 0. 결과 수는 관찰(결과 보존은 워커의 일, 계획 v4.8)",
+        // The event server keeps nothing across a restart (ruvent 0.3), and a
+        // result is a dispatch on the request's channel. What still holds: the
+        // server exits cleanly and nothing runs twice. Results are observed.
+        "요청 진행 중 이벤트 서버 정상 재시작: 종료 코드 0, 재실행 0. 결과 수는 관찰(서버는 재시작을 넘겨 아무것도 보관하지 않음)",
         json!({
             "in_flight_calls": N,
             "observation_seconds": OBSERVATION.as_secs(),

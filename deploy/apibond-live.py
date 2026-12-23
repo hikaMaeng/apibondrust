@@ -372,11 +372,6 @@ class Runtime:
             raise RuntimeError("start the release-owned event server before its consumers")
         for name, label, exe in targets:
             if not self.component(name):
-                if name == "server" and self.state.get("protection"):
-                    import ruvent_recovery
-                    ruvent_recovery.preflight(self, exe, automatic)
-                    if self.component(name) or listeners(self.ports[name]):
-                        raise RuntimeError("event server changed during preflight")
                 self.spawn(label, name, exe, env)
             if name == "server":
                 eventually(lambda: self.has_listener("server"), 15, "event server did not open its listener")

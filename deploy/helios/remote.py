@@ -221,10 +221,12 @@ def backup_data(run):
         if source.is_file():
             shutil.copy2(source, backup / name)
     shutil.copytree(LIVE / '.apibond', backup / '.apibond')
-    journal = Path(read(LIVE / 'ruvent-server.json')['journal'])
-    shutil.copytree(journal, backup / 'journal')
-    if catalog(journal) != catalog(backup / 'journal'):
-        raise RuntimeError('Ruvent journal backup mismatch')
+    journal = read(LIVE / 'ruvent-server.json').get('journal')
+    if journal:
+        # Ruvent 0.2 only. 0.3 never reads it, but a rollback to 0.2 does.
+        shutil.copytree(Path(journal), backup / 'journal')
+        if catalog(Path(journal)) != catalog(backup / 'journal'):
+            raise RuntimeError('Ruvent journal backup mismatch')
     for source, name in ((WEB / 'data/login.sqlite', 'login.sqlite'),
                          (APP / 'dashboard/work/telemetry.sqlite3', 'telemetry.sqlite3')):
         if source.is_file():
@@ -235,6 +237,26 @@ def backup_data(run):
     if (WEB / 'data/session.key').is_file():
         shutil.copy2(WEB / 'data/session.key', backup / 'session.key')
     write_json(backup / 'manifest.json', catalog(backup))
+
+
+# Ruvent 0.3 is memory only and rejects a file that still has any of these.
+RUVENT_REMOVED = ('journal', 'durability', 'storage', 'server_id')
+
+
+def migrate_event_config(path):
+    config = read(path)
+    for key in RUVENT_REMOVED:
+        config.pop(key, None)
+    for section, key in (('engine', 'ack_every'), ('memory', 'release'), ('connection', 'spool_piece')):
+        config.get(section, {}).pop(key, None)
+    if config != read(path):
+        write_json(path, config)
+
+
+def restore_event_config(run):
+    saved = run / 'backup/ruvent-server.json'
+    if saved.is_file():
+        shutil.copy2(saved, LIVE / 'ruvent-server.json')
 
 
 def transition(run, active, phase):
@@ -318,6 +340,8 @@ def apply(run):
             backup_data(run)
             transition(run, active, 'swapping')
             replace_code(run)
+            if manifest['kind'] != 'rehearsal':
+                migrate_event_config(LIVE / 'ruvent-server.json')
             destination = LIVE / 'releases' / run.name
             if destination.exists():
                 raise RuntimeError('Native release already exists')
@@ -340,6 +364,7 @@ def rollback(run, active):
         if read(LIVE / 'managed-runtime.json')['processes']:
             stop_services()
         restore_code(run)
+        restore_event_config(run)
         select_releases(active['previousReleases'])
         start_services(active['previousReleases'])
         gate(run.name, False)

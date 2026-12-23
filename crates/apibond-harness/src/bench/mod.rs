@@ -136,7 +136,7 @@ async fn start_rust(t: &Targets, upstream: &str, work: &Path) -> (Running, Value
     let gateway_listen = format!("127.0.0.1:{}", procs::free_port());
     let dir = work.join("server");
     std::fs::create_dir_all(&dir).expect("server dir");
-    let server_config = configs::event_server(&server_listen, &dir);
+    let server_config = configs::event_server(&server_listen);
     let server_path = dir.join("server.json");
     configs::write(&server_path, &server_config);
     let server = procs::start("ruvent-server", &t.server, &[server_path.to_str().expect("utf-8")], &[], &dir.join("server.log"));
@@ -275,7 +275,7 @@ pub fn markdown(report: &Value, stamp: &str) -> String {
         report["architecture"].as_str().unwrap_or(""),
         report["host_logical_cores"]
     );
-    out.push_str("* original: `apibond.exe` 한 프로세스, 작업 스레드 8.\n* apibondrust: `ruvent-server`(저널 있음, `durability: scheduled`) + `apibond-worker`(스레드 8) + `apibond-gateway`(스레드 8), 이벤트 서버 1대. 요청은 착수용 이벤트(영속 채널), 결과는 응답 채널 이벤트, 8 MiB를 넘는 본문은 4 MiB 조각 시리즈(영속 채널)로 간다.\n* 각 행의 `direct`는 같은 실행 안에서 프록시 배치와 번갈아 잰 상위 서버 직접 호출이다. 두 대상은 따로 실행했으므로 direct 값도 따로 적는다.\n\n");
+    out.push_str("* original: `apibond.exe` 한 프로세스, 작업 스레드 8.\n* apibondrust: `ruvent-server`(메모리 전용) + `apibond-worker`(스레드 8) + `apibond-gateway`(스레드 8), 이벤트 서버 1대. 요청은 착수용 이벤트(영속 채널), 결과는 응답 채널 이벤트, 8 MiB를 넘는 본문은 4 MiB 조각 시리즈(영속 채널)로 간다.\n* 각 행의 `direct`는 같은 실행 안에서 프록시 배치와 번갈아 잰 상위 서버 직접 호출이다. 두 대상은 따로 실행했으므로 direct 값도 따로 적는다.\n\n");
     out.push_str("## JSON 본문 (응답 헤더까지가 아니라 마지막 바이트까지: `total_ms`)\n\n| 본문 | 모드 | 동시 | 원본 direct p50 | 원본 p50 | 원본 p99 | 원본 처리량 req/s | rust direct p50 | rust p50 | rust p99 | rust 처리량 req/s | 오류(원본/rust) |\n|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n");
     for size in [1024u64, 1024 * 1024, 16 * 1024 * 1024] {
         for mode in ["match", "rewrite", "raw"] {

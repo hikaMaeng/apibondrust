@@ -2,147 +2,43 @@
 
 import ctypes
 import json
-import msvcrt
-import os
-from pathlib import Path
-import secrets
 import shutil
-import struct
 import subprocess
+from pathlib import Path
 import sys
-import tempfile
 import time
-import zlib
 
 from supervision.native.watch import digest, record, volume
 
 
 def protect(runtime, home):
-    """Enroll an existing stopped journal with a valid checkpoint."""
+    """Enroll a stopped installation for supervised restarts."""
     if runtime.state.get("protection") or runtime.state["processes"]:
         raise RuntimeError("protection requires a stopped, unprotected installation")
-    journal = Path(runtime.events["journal"])
-    if not journal.is_absolute() or journal.resolve(strict=True) != journal or not (journal / "checkpoint.ckpt").is_file():
-        raise RuntimeError("expected an absolute path to the migrated journal")
-    if volume(home) == volume(journal):
-        raise RuntimeError("recovery logs must be on a different volume")
-    policy = {"id": secrets.token_hex(24)}
-    for key, path in (("live", runtime.live), ("journal", journal), ("home", home)):
+    policy = {}
+    for key, path in (("live", runtime.live), ("home", home)):
         policy[key] = str(path.resolve(strict=True))
         policy[key + "_volume"] = volume(path)
-    with (journal / ".apibond-id").open("x", encoding="ascii") as marker:
-        marker.write(policy["id"])
+    if policy["live_volume"] == policy["home_volume"]:
+        raise RuntimeError("recovery logs must be on a different volume")
     runtime.state["protection"] = policy
     runtime.save()
     (runtime.live / "protection.required").touch(exist_ok=False)
 
 
-def validate_location(runtime, server=True):
+def validate_location(runtime):
     policy = runtime.state["protection"]
-    journal = Path(runtime.events["journal"])
     home = Path(policy["home"])
-    locations = [("live", runtime.live), ("home", home)]
-    if server:
-        locations.append(("journal", journal))
-    for key, path in locations:
+    for key, path in (("live", runtime.live), ("home", home)):
         if not path.is_absolute() or path.resolve(strict=True) != path or path != Path(policy[key]):
             raise RuntimeError(f"unexpected {key} path")
         if volume(path) != policy[key + "_volume"]:
             raise RuntimeError(f"wrong {key} volume")
-    if not server:
-        return journal, home
-    if (journal / ".apibond-id").read_text(encoding="ascii") != policy["id"]:
-        raise RuntimeError("journal identity mismatch")
-    if not (journal / "checkpoint.ckpt").is_file() or not (journal / "lock").is_file():
-        raise RuntimeError("existing checkpoint and journal lock required")
-    return journal, home
-
-
-def listen_pid(pid):
-    data = subprocess.check_output(["netstat.exe", "-ano", "-p", "tcp"], creationflags=subprocess.CREATE_NO_WINDOW,
-                                   encoding="ascii", errors="replace", timeout=8)
-    return any(len(parts := line.split()) == 5 and parts[1].startswith("127.0.0.1:")
-               and parts[3:] == ["LISTENING", str(pid)] for line in data.splitlines())
-
-
-def check_frames(path):
-    # Ruvent format 7. Check before launching the probe: it can reclaim
-    # obsolete segments immediately after replay, or trim a torn final frame.
-    with path.open("rb") as source:
-        header = source.read(20)
-        if (len(header) != 20 or header[:7] != b"rvseg\0\x07" or header[7] not in (1, 2, 3)
-                or struct.unpack_from("<I", header, 8)[0] != int(path.stem)):
-            raise RuntimeError("invalid segment header")
-        while frame := source.read(8):
-            if len(frame) != 8:
-                raise RuntimeError("truncated frame header")
-            remaining, expected = struct.unpack("<II", frame)
-            crc = 0
-            while remaining:
-                block = source.read(min(remaining, 1024 * 1024))
-                if not block:
-                    raise RuntimeError("truncated frame")
-                remaining -= len(block)
-                crc = zlib.crc32(block, crc)
-            if expected != crc:
-                raise RuntimeError("segment CRC mismatch")
-
-
-def verify_clone(exe, snapshot, home):
-    # Only this disposable copy may be trimmed by the native format reader.
-    with tempfile.TemporaryDirectory(prefix="replay-", dir=home) as tmp:
-        clone = Path(tmp) / "journal"
-        shutil.copytree(snapshot, clone)
-        for segment in clone.glob("*.seg"):
-            check_frames(segment)
-        config = Path(tmp) / "probe.json"
-        config.write_text(json.dumps({"listen": "127.0.0.1:0", "journal": str(clone), "durability": "scheduled",
-                                      "credentials": [{"name": "probe", "token": secrets.token_hex(32),
-                                                       "methods": ["subscribe"]}]}), encoding="utf-8")
-        with (home / "replay.log").open("ab") as log:
-            child = subprocess.Popen([exe, config], cwd=tmp, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                                     creationflags=subprocess.CREATE_NO_WINDOW)
-            try:
-                deadline = time.monotonic() + 40
-                while child.poll() is None and time.monotonic() < deadline:
-                    if listen_pid(child.pid) and child.poll() is None:
-                        return
-                    time.sleep(.15)
-                raise RuntimeError("isolated Ruvent replay failed; see replay.log")
-            finally:
-                if child.poll() is None:
-                    child.terminate()
-                child.wait(timeout=10)
-
-
-def preflight(runtime, exe, automatic):
-    journal, home = validate_location(runtime)
-    # A probe is written only during a start, never for a request.
-    with tempfile.NamedTemporaryFile(dir=journal) as probe:
-        probe.write(os.urandom(32))
-        probe.flush()
-        os.fsync(probe.fileno())
-    with (journal / "lock").open("r+b") as lock:
-        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        try:
-            for p in journal.iterdir():
-                if not p.is_file() or p.is_symlink() or p.resolve() != p:
-                    raise RuntimeError("unexpected entry in the journal")
-            # Preserve the pre-open state outside the journal disk on a failure.
-            with tempfile.TemporaryDirectory(dir=home) as temp:
-                dest = home / ("incident-" + str(runtime.state["processes"]["server"]["created"])) if automatic else Path(temp) / "snapshot"
-                shutil.copytree(journal, dest, ignore=shutil.ignore_patterns("lock"))
-                if any(digest(f) != digest(journal / f.name) for f in dest.iterdir()):
-                    raise RuntimeError("journal changed during snapshot")
-                verify_clone(exe, dest, home)
-                validate_location(runtime)
-        finally:
-            lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+    return home
 
 
 def arm(runtime, name, child, stderr):
-    _, home = validate_location(runtime, name == "server")
+    home = validate_location(runtime)
     manager = runtime.manager
     scripts = {p.name: digest(p) for p in (manager, Path(__file__))}
     source = manager.parents[1] / "dashboard/host/supervision/native/watch.py"
@@ -187,7 +83,7 @@ def recover(runtime, name, generation, eventually):
         return
     if not runtime.state.get("protection") or runtime.state.get("monitors", {}).get(name, {}).get("created") != generation:
         raise RuntimeError("unmanaged recovery request")
-    _, home = validate_location(runtime, name == "server")
+    home = validate_location(runtime)
     if name != "server" and not runtime.has_listener("server"):
         raise SystemExit(75)
     now = time.time()

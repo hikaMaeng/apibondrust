@@ -24,11 +24,11 @@ apibond-native = { path = "crates/apibond-native" }
 apibond-gateway = { path = "crates/apibond-gateway" }
 apibond-worker = { path = "crates/apibond-worker" }
 apibond-testkit = { path = "crates/apibond-testkit", default-features = false }
-ruvent = { git = "https://github.com/hikaMaeng/ruvent.git", tag = "v0.2.1", version = "=0.2.1" }
-ruvent-contract = { git = "https://github.com/hikaMaeng/ruvent.git", tag = "v0.2.1", version = "=0.2.1" }
-ruvent-client = { git = "https://github.com/hikaMaeng/ruvent.git", tag = "v0.2.1", version = "=0.2.1", default-features = false }
-ruvent-proxy = { git = "https://github.com/hikaMaeng/ruvent.git", tag = "v0.2.1", version = "=0.2.1", default-features = false }
-ruvent-server = { git = "https://github.com/hikaMaeng/ruvent.git", tag = "v0.2.1", version = "=0.2.1" }
+ruvent = { git = "https://github.com/hikaMaeng/ruvent.git", tag = "v0.3.0", version = "=0.3.0" }
+ruvent-contract = { git = "https://github.com/hikaMaeng/ruvent.git", tag = "v0.3.0", version = "=0.3.0" }
+ruvent-client = { git = "https://github.com/hikaMaeng/ruvent.git", tag = "v0.3.0", version = "=0.3.0", default-features = false }
+ruvent-proxy = { git = "https://github.com/hikaMaeng/ruvent.git", tag = "v0.3.0", version = "=0.3.0", default-features = false }
+ruvent-server = { git = "https://github.com/hikaMaeng/ruvent.git", tag = "v0.3.0", version = "=0.3.0" }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "http2", "tokio", "json"] }
 tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time", "fs", "io-util"] }
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "http2", "stream"] }
