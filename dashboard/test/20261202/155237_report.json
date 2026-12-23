@@ -1,0 +1,62 @@
+{
+  "@meta": {
+    "subagents": [],
+    "elapsed": 0,
+    "result": true,
+    "detail": "1 passed / 0 failed",
+    "started": "2026-12-02T06:52:37.000Z"
+  },
+  "scaffold": [
+    {
+      "id": "baseline-files",
+      "title": "Baseline files exist",
+      "test": "The web-service scaffold baseline was copied from bundled assets.",
+      "steps": [
+        {
+          "id": "root-files",
+          "instruction": "Check root package.json, turbo.json, docker-compose.yml, AGENTS.md, and .codex/skills.",
+          "expected": "All root scaffold contract files exist.",
+          "result": true,
+          "descript": "Root baseline files were generated from bundled assets and the scaffold lockfile template.",
+          "evidence": [
+            "/f/dev/apibondrust/dashboard/package.json",
+
+            "/f/dev/apibondrust/dashboard/turbo.json",
+            "/f/dev/apibondrust/dashboard/docker-compose.yml",
+            "/f/dev/apibondrust/dashboard/AGENTS.md",
+            "/f/dev/apibondrust/dashboard/.codex/skills/web-deploy-docker/SKILL.md"
+          ]
+        },
+        {
+          "id": "service-files",
+          "instruction": "Check apps/dashboard server, front, docker, README, and docs files.",
+          "expected": "All service baseline files exist.",
+          "result": true,
+          "descript": "Service baseline files were generated from bundled assets.",
+          "evidence": [
+            "/f/dev/apibondrust/dashboard/apps/dashboard/src/server/index.ts",
+            "/f/dev/apibondrust/dashboard/apps/dashboard/src/front/main.tsx",
+            "/f/dev/apibondrust/dashboard/apps/dashboard/docker/Dockerfile",
+            "/f/dev/apibondrust/dashboard/apps/dashboard/README.md",
+            "/f/dev/apibondrust/dashboard/apps/dashboard/docs"
+          ]
+        },
+        {
+          "id": "domain-package-files",
+          "instruction": "Check packages/dashboard_domain package, source partitions, README, and docs files.",
+          "expected": "The paired domain package baseline exists for apps/dashboard.",
+          "result": true,
+          "descript": "The service domain package was generated from bundled assets and wired as a workspace package.",
+          "evidence": [
+            "/f/dev/apibondrust/dashboard/packages/dashboard_domain/package.json",
+            "/f/dev/apibondrust/dashboard/packages/dashboard_domain/src/common/index.ts",
+            "/f/dev/apibondrust/dashboard/packages/dashboard_domain/src/server/index.ts",
+            "/f/dev/apibondrust/dashboard/packages/dashboard_domain/src/front/index.ts",
+            "/f/dev/apibondrust/dashboard/packages/dashboard_domain/README.md",
+            "/f/dev/apibondrust/dashboard/packages/dashboard_domain/docs"
+          ]
+        }
+      ]
+    }
+  ]
+}

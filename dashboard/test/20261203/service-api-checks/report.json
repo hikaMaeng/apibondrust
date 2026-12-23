@@ -1,0 +1,86 @@
+{
+  "url": "http://127.0.0.1:18182/?lang=ko#checks",
+  "results": {
+    "connectivity": {
+      "bridge": 200,
+      "passed": true
+    },
+    "transcriptions": {
+      "bridge": 200,
+      "http": 200,
+      "ms": 34217,
+      "passed": true,
+      "model": "whisper-1",
+      "transcript": "The apple is on the table."
+    },
+    "voices": {
+      "bridge": 200,
+      "http": 200,
+      "ms": 6,
+      "passed": true,
+      "model": null
+    },
+    "embeddings": {
+      "bridge": 200,
+      "http": 200,
+      "ms": 131,
+      "passed": true,
+      "model": "embeddinggemma2:mp"
+    },
+    "systemone": {
+      "bridge": 200,
+      "http": 200,
+      "ms": 66,
+      "passed": true,
+      "model": "vllm-d3-lite"
+    },
+    "decisions": {
+      "bridge": 200,
+      "http": 200,
+      "ms": 67,
+      "passed": true,
+      "model": "vllm-d3-lite"
+    },
+    "chat": {
+      "bridge": 200,
+      "http": 200,
+      "ms": 2545,
+      "passed": true,
+      "model": "qwen36-35b",
+      "frames": 103
+    },
+    "responses": {
+      "bridge": 200,
+      "http": 200,
+      "ms": 2733,
+      "passed": true,
+      "model": "qwen36-35b"
+    },
+    "messages": {
+      "bridge": 200,
+      "http": 200,
+      "ms": 1771,
+      "passed": true,
+      "model": "qwen36-35b"
+    },
+    "speech": {
+      "bridge": 200,
+      "http": 200,
+      "ms": 50523,
+      "passed": true,
+      "model": "omnivoice",
+      "duration": 1.820458,
+      "bytes": 87426
+    },
+    "synthesized-asr": {
+      "bridge": 200,
+      "http": 200,
+      "ms": 995,
+      "passed": true,
+      "model": "whisper-1",
+      "transcript": "The apple is on the table."
+    }
+  },
+  "errors": [],
+  "mobile": "no horizontal overflow"
+}

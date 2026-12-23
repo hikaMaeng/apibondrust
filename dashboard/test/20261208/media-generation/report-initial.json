@@ -1,0 +1,33 @@
+{
+  "url": "http://127.0.0.1:18182/?lang=ko",
+  "results": {
+    "routing": {
+      "status": "passed",
+      "models": [
+        "unsloth-noobai-xl",
+        "unsloth-ltx-2.5"
+      ]
+    },
+    "image": {
+      "status": "passed",
+      "http": 200,
+      "mime": "image/png",
+      "ms": 82713,
+      "file": "apibond.png",
+      "pixels": [
+        1024,
+        1024
+      ]
+    },
+    "video": {
+      "status": "failed",
+      "error": "{\"kind\":\"videos\",\"model\":\"unsloth-ltx-2.5\",\"http\":null,\"ok\":false,\"output\":\"\",\"truncated\":false,\"audio\":null,\"timedOut\":true,\"ms\":45020}\n\nfalse !== true\n"
+    }
+  },
+  "errors": [],
+  "screenshots": {
+    "routing": "screenshots/routing.png",
+    "image": "screenshots/image.png",
+    "video-failed": "screenshots/video-failed.png"
+  }
+}

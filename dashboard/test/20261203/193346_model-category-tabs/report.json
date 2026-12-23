@@ -1,0 +1,20 @@
+{
+  "url": "http://127.0.0.1:18182/?lang=ko",
+  "checks": [
+    "Runtime summary, native processes, and model tabs appear in order.",
+    {
+      "visible model cards and classifier rows by tab": {
+        "LLM": 1,
+        "임베딩": 1,
+        "분류": 1,
+        "TTS": 12,
+        "ASR": 10
+      }
+    },
+    "Arrow keys wrap. Home and End select the first and last tabs. Refresh keeps the selected category.",
+    "At 390 pixels wide, TTS is usable without horizontal page scrolling.",
+    "Horizontal arrow navigation follows the Arabic reading direction."
+  ],
+  "errors": [],
+  "status": "passed"
+}

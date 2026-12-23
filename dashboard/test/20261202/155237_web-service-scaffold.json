@@ -1,0 +1,29 @@
+{
+  "id": "web-service-scaffold",
+  "title": "Web service scaffold baseline",
+  "dependencies": {
+    "service": "dashboard"
+  },
+  "items": {
+    "scaffold": [
+      {
+        "id": "baseline-files",
+        "title": "Baseline files exist",
+        "test": "The web-service scaffold baseline was copied from bundled assets.",
+        "steps": [
+          {
+            "id": "root-files",
+            "instruction": "Check root package.json, turbo.json, docker-compose.yml, AGENTS.md, and .codex/skills.",
+            "expected": "All root scaffold contract files exist."
+          },
+          {
+            "id": "service-files",
+            "instruction": "Check apps/dashboard server, front, docker, README, and docs files.",
+            "expected": "All service baseline files exist."
+          }
+        ],
+        "passCriteria": "All scaffold baseline files exist."
+      }
+    ]
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "url": "http://127.0.0.1:18182/?lang=ko#checks",
+  "results": {
+    "routing": {
+      "status": "passed",
+      "models": [
+        "unsloth-noobai-xl",
+        "unsloth-ltx-2.5"
+      ]
+    },
+    "image": {
+      "status": "passed",
+      "http": 200,
+      "mime": "image/png",
+      "ms": 82713,
+      "file": "apibond.png",
+      "pixels": [
+        1024,
+        1024
+      ]
+    },
+    "video": {
+      "status": "passed",
+      "generationHttp": 200,
+      "id": "video_aec9ba309ff7486b9a2d3c8671809325",
+      "range": 206,
+      "file": "video_aec9ba309ff7486b9a2d3c8671809325.mp4",
+      "bytes": 2189518,
+      "width": 1280,
+      "height": 704,
+      "duration": 5.041667,
+      "played": 0.616698
+    }
+  },
+  "errors": [],
+  "screenshots": {
+    "routing": "screenshots/routing.png",
+    "image": "screenshots/image.png",
+    "video": "screenshots/video.png"
+  },
+  "browserVerification": "The video job was created through the deployed dashboard. Playback was tested in a new browser context by replaying its job ID. Status, MP4 bytes, playback, and download used the live service."
+}

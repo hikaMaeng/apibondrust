@@ -1,0 +1,34 @@
+{
+  "url": "http://127.0.0.1:18182/?lang=ko",
+  "results": {
+    "image": {
+      "status": "passed",
+      "http": 200,
+      "mime": "image/png",
+      "ms": 82713,
+      "file": "apibond.png",
+      "pixels": [
+        1024,
+        1024
+      ]
+    },
+    "routing": {
+      "status": "passed",
+      "models": [
+        "unsloth-noobai-xl",
+        "unsloth-ltx-2.5"
+      ]
+    },
+    "video": {
+      "status": "failed",
+      "error": "{\"kind\":\"videos\",\"model\":\"unsloth-ltx-2.5\",\"http\":404,\"ok\":false,\"output\":\"{\\n  \\\"error\\\": {\\n    \\\"message\\\": \\\"No downloaded video model matches 'G:\\\\\\\\models\\\\\\\\studio-ltx-2.5\\\\\\\\diffusion_models'. Downloaded video models: diffusion_models/latent_upscale_models, diffusion_models/text_encoders, ltx-2.5-22b-distilled-transformer-bf16, ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.\\\",\\n    \\\"type\\\": \\\"not_found_error\\\",\\n    \\\"param\\\": \\\"model\\\",\\n    \\\"code\\\": \\\"model_not_found\\\"\\n  }\\n}\",\"truncated\":false,\"audio\":null,\"timedOut\":false,\"ms\":77267}\n\nfalse !== true\n"
+    }
+  },
+  "errors": [],
+  "screenshots": {
+    "image": "screenshots/image.png",
+    "routing": "screenshots/routing.png",
+    "video-failed": "screenshots/video-failed.png"
+  },
+  "initialReport": "report-initial.json"
+}

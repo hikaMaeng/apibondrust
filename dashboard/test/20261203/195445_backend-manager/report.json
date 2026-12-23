@@ -1,0 +1,12 @@
+{
+  "url": "http://127.0.0.1:18182/?lang=ko#backends",
+  "checks": [
+    "Live deployment listed 10 backends. The selected URL matched the read-only configuration response.",
+    "A linked backend cannot be deleted. Editing preserves siblings, API order, the existing auth alias, header value and optional fields.",
+    "Create validates duplicates and API selection, keeps form input on apply failure, and saves auth, paths and headers on retry.",
+    "Editing clears an optional path, custom headers and credentials. Confirmed deletion removes only the selected unused backend.",
+    "Korean and Arabic layouts fit a 390 px viewport without horizontal scrolling."
+  ],
+  "errors": [],
+  "status": "passed"
+}
