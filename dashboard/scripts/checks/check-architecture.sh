@@ -11,7 +11,7 @@
 # covers only what greps and file structure can prove.
 #
 # Usage:
-#   bash .codex/skills/monorepo-architecture-guard/scripts/check-architecture.sh [repo-root]
+#   bash scripts/checks/check-architecture.sh [repo-root]
 #
 # Foreign-runtime apps (Python, native, etc.) carry no root package.json and are
 # not JS/TS workspace members, so they are auto-exempted from the *_domain
@@ -35,7 +35,7 @@ resolve_root() {
   local dir
   dir="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd -P )"
   while [[ "$dir" != "/" && -n "$dir" ]]; do
-    if [[ -f "$dir/package.json" && -d "$dir/.codex" ]]; then
+    if [[ -f "$dir/package.json" && -f "$dir/turbo.json" ]]; then
       printf '%s\n' "$dir"
       return
     fi

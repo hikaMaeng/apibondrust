@@ -1,0 +1,2 @@
+# 배포 스크립트가 Git Bash로 실행하므로 LF로 둔다
+*.sh text eol=lf

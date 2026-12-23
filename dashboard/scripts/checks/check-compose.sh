@@ -18,7 +18,7 @@
 #     out-of-band flow and is a violation.
 #
 # Usage:
-#   bash .codex/skills/docker-compose-module-design/scripts/check-compose.sh [repo-root]
+#   bash scripts/checks/check-compose.sh [repo-root]
 
 set -euo pipefail
 
@@ -33,7 +33,7 @@ resolve_root() {
   local dir
   dir="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd -P )"
   while [[ "$dir" != "/" && -n "$dir" ]]; do
-    if [[ -f "$dir/package.json" && -d "$dir/.codex" ]]; then
+    if [[ -f "$dir/package.json" && -f "$dir/turbo.json" ]]; then
       printf '%s\n' "$dir"
       return
     fi

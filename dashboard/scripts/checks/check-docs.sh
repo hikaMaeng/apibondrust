@@ -12,7 +12,7 @@
 # Portable: bash + grep + find only; relative paths; no project-specific names.
 #
 # Usage:
-#   bash .codex/skills/package-docs-graph/scripts/check-docs.sh [repo-root] [--include-apps]
+#   bash scripts/checks/check-docs.sh [repo-root] [--include-apps]
 
 set -euo pipefail
 
@@ -27,7 +27,7 @@ resolve_root() {
   local dir
   dir="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd -P )"
   while [[ "$dir" != "/" && -n "$dir" ]]; do
-    if [[ -f "$dir/package.json" && -d "$dir/.codex" ]]; then
+    if [[ -f "$dir/package.json" && -f "$dir/turbo.json" ]]; then
       printf '%s\n' "$dir"
       return
     fi

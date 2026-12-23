@@ -10,7 +10,7 @@
 # Exit code: 0 when no violation, 1 otherwise, 2 on a setup error.
 #
 # Usage:
-#   bash .codex/skills/i18n-resource-map/scripts/check-i18n.sh [repo-root]
+#   bash scripts/checks/check-i18n.sh [repo-root]
 
 set -uo pipefail
 
@@ -25,7 +25,7 @@ resolve_root() {
   local dir
   dir="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd -P )"
   while [[ "$dir" != "/" && -n "$dir" ]]; do
-    if [[ -f "$dir/package.json" && -d "$dir/.codex" ]]; then
+    if [[ -f "$dir/package.json" && -f "$dir/turbo.json" ]]; then
       printf '%s\n' "$dir"
       return
     fi

@@ -1,2 +1,13 @@
 target/
 work/
+__pycache__/
+*.pyc
+
+# 에이전트(Claude Code, Codex) 전용 파일
+.claude/
+.codex/
+.agents/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+/docs/handover.md
