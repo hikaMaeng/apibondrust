@@ -17,8 +17,10 @@ from urllib.error import HTTPError
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "dashboard/host"))
+sys.path.insert(0, str(ROOT / "deploy"))
 COMPONENTS = ("server", "worker", "gateway")
-TARGETS = {"all": COMPONENTS, "server": COMPONENTS[:1], "apps": COMPONENTS[1:], "gateway": ("gateway",)}
+TARGETS = {"all": COMPONENTS, "server": COMPONENTS[:1], "apps": COMPONENTS[1:], "gateway": ("gateway",), "worker": ("worker",)}
 EXECUTABLES = {"server": "ruvent-server.exe", "worker": "apibond-worker.exe", "gateway": "apibond-gateway.exe"}
 
 
@@ -95,7 +97,12 @@ def locked(path):
             f.write(b"\0")
             f.flush()
         f.seek(0)
-        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        try:
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            if "recover" in sys.argv:
+                raise SystemExit(75)
+            raise
         try:
             yield
         finally:
@@ -126,7 +133,23 @@ def identity(handle, pid):
     size = wt.DWORD(32768)
     name = win.create_unicode_buffer(size.value)
     if not image_name(handle, 0, name, win.byref(size)):
-        raise win.WinError(win.get_last_error())
+        error = win.get_last_error()
+        if error != 21:  # ERROR_NOT_READY after a volume was remounted
+            raise win.WinError(error)
+        # Keep the process handle open and cross-check the original NT image
+        # suffix against the full DOS path obtained independently via WMI.
+        size.value = len(name)
+        if not image_name(handle, 1, name, win.byref(size)):
+            raise win.WinError(win.get_last_error())
+        shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        command = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+                   f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').ExecutablePath")
+        path = subprocess.check_output([shell, "-NoProfile", "-NonInteractive", "-Command", command],
+                                       encoding="utf-8-sig", creationflags=subprocess.CREATE_NO_WINDOW,
+                                       timeout=10).strip()
+        if not Path(path).is_absolute() or name.value.split("\\", 3)[-1] != path[3:] or wait(handle, 0) != WAIT_TIMEOUT:
+            raise win.WinError(error)
+        name.value = path
     created, exited, kernel_time, user_time = (wt.FILETIME() for _ in range(4))
     if not process_times(handle, *(win.byref(value) for value in (created, exited, kernel_time, user_time))):
         raise win.WinError(win.get_last_error())
@@ -207,19 +230,22 @@ def eventually(check, seconds, problem):
 
 class Runtime:
     def __init__(self, path):
+        self.manager = Path(__file__).resolve()
         self.live = path.resolve()
         self.state_path = self.live / "managed-runtime.json"
         self.config = self.live / "apibond.json"
         self.event_config = self.live / "ruvent-server.json"
         self.admin_secret = self.live / "admin-token.dpapi"
         self.app = read_json(self.config)
-        events = read_json(self.event_config)
+        self.events = events = read_json(self.event_config)
         event_addr = events["listen"]
         if self.app["events"]["servers"] != [event_addr]:
             raise RuntimeError("events.servers must point to this release's dedicated event server")
         self.ports = {"server": self.port(event_addr), "gateway": self.port(self.app["listen"])}
         self.sha = sha256(self.config.read_bytes()).hexdigest()
         self.state = read_json(self.state_path) if self.state_path.exists() else {"processes": {}, "releases": {}}
+        if (self.live / "protection.required").exists() and not self.state.get("protection"):
+            raise RuntimeError("missing protected runtime state")
 
     @staticmethod
     def port(address):
@@ -306,6 +332,9 @@ class Runtime:
         info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         info.wShowWindow = subprocess.SW_HIDE
         logs = self.live / "runtime-logs"
+        protected = self.state.get("protection")
+        if protected:
+            logs = Path(protected["home"])
         logs.mkdir(exist_ok=True)
         prefix = f"{label}-{name}-{uuid4().hex[:8]}"
         args = [self.event_config] if name == "server" else ["--config", self.config]
@@ -319,12 +348,15 @@ class Runtime:
         self.state["processes"][name] = record
         self.state["releases"][name] = label
         self.save()
+        if protected:
+            import ruvent_recovery
+            ruvent_recovery.arm(self, name, child, logs / f"{prefix}.stderr.log")
 
     def targets(self, names, release):
         return [(name, label, self.exe(name, label)) for name in names
                 for label in (release or self.state["releases"].get(name),)]
 
-    def start(self, targets):
+    def start(self, targets, automatic=False):
         names = {name for name, _, _ in targets}
         env = self.env()
         for name, label, exe in targets:
@@ -340,10 +372,15 @@ class Runtime:
             raise RuntimeError("start the release-owned event server before its consumers")
         for name, label, exe in targets:
             if not self.component(name):
+                if name == "server" and self.state.get("protection"):
+                    import ruvent_recovery
+                    ruvent_recovery.preflight(self, exe, automatic)
+                    if self.component(name) or listeners(self.ports[name]):
+                        raise RuntimeError("event server changed during preflight")
                 self.spawn(label, name, exe, env)
             if name == "server":
                 eventually(lambda: self.has_listener("server"), 15, "event server did not open its listener")
-        if "gateway" in names:
+        if "gateway" in names and not automatic:
             eventually(self.ready, 35, "gateway and worker did not become ready")
 
     def stop(self, names, skip_drain=False):
@@ -357,6 +394,7 @@ class Runtime:
             if self.component(name):
                 graceful_stop(self.state["processes"][name], max(grace + 5, 20))
             self.state["processes"].pop(name, None)
+            self.state.get("monitors", {}).pop(name, None)
             self.save()
 
     def adopt(self, release, gateway_pid, worker_pid):
@@ -381,7 +419,8 @@ class Runtime:
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--live-dir", type=Path, default=ROOT / "work/live")
-    parser.add_argument("action", choices=["start","stop","restart","status","adopt","set-admin-token"])
+    parser.add_argument("action", choices=["start","stop","restart","status","adopt","set-admin-token","recover"])
+    parser.add_argument("--generation", type=int)
     parser.add_argument("--component", choices=TARGETS, default="all")
     parser.add_argument("--release")
     parser.add_argument("--gateway-pid", type=int)
@@ -391,9 +430,15 @@ def main():
     if args.skip_drain and args.action not in ("stop", "restart"):
         parser.error("--skip-drain applies only to stop and restart")
 
+    if args.action == "recover" and (not args.generation or args.component not in COMPONENTS):
+        parser.error("recover requires one component and its process creation time")
     with locked(args.live_dir / ".runtime.lock"):
         runtime = Runtime(args.live_dir)
         names = TARGETS[args.component]
+        if args.action == "recover":
+            import ruvent_recovery
+            ruvent_recovery.recover(runtime, args.component, args.generation, eventually)
+            return
         if args.action in ("start","restart"):
             targets = runtime.targets(names, args.release)
             if args.action == "restart":
