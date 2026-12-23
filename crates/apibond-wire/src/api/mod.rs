@@ -13,6 +13,7 @@ pub enum Api {
     Transcriptions,
     Images,
     Videos,
+    Music,
 }
 
 impl Api {
@@ -22,6 +23,7 @@ impl Api {
             Self::Anthropic => "anthropic",
             Self::Speech => "speech",
             Self::Videos => "videos",
+            Self::Music => "music",
             _ => "openai",
         }
     }

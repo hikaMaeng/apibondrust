@@ -15,6 +15,7 @@ pub mod api;
 pub mod call;
 pub mod fragment;
 pub mod frame;
+pub mod modu;
 pub mod names;
 pub mod outcome;
 pub mod part;

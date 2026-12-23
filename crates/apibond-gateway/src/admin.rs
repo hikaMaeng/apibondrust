@@ -73,7 +73,9 @@ async fn drain_telemetry(State(admin): State<Arc<Admin>>) -> Response {
     match tokio::task::spawn_blocking(move || {
         let _guard = guard;
         Json(TelemetryDrain { records: admin.gateway.telemetry.drain() }).into_response()
-    }).await {
+    })
+    .await
+    {
         Ok(response) => response,
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
@@ -91,7 +93,7 @@ async fn status(State(admin): State<Arc<Admin>>) -> Response {
     crate::dispatch::status(&admin.gateway).await.unwrap_or_else(management_error)
 }
 
-async fn health(State(admin): State<Arc<Admin>>) -> Json<serde_json::Value> {
+async fn health(State(admin): State<Arc<Admin>>) -> Response {
     admin.gateway.health()
 }
 

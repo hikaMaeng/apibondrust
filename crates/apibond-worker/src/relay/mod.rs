@@ -19,7 +19,7 @@ use crate::parts::PartStore;
 use crate::routing::{Route, RouteError, Routing, RoutingTable, Scope, Selection};
 use apibond_config::Events;
 use apibond_wire::names::OUTCOME;
-use apibond_wire::{BodyRef, CallHead, Headers, Outcome};
+use apibond_wire::{BodyRef, CallHead, Headers, Outcome, modu};
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use bytes::Bytes;
 use parking_lot::Mutex;
@@ -110,6 +110,20 @@ impl Relay {
             }) => selected?,
             _ = registration.wake.notified() => return Ok(Outcome::Abort { fragments: 0, message: "cancelled by the client".into() }),
         };
+        let mut upstream_headers = to_header_map(&headers);
+        if selection.backend.config.auth.scheme == apibond_config::AuthScheme::ModuToken {
+            if head.method != "POST" || head.path_query != "/v1/chat/completions" || head.raw {
+                return Err(RouteError::new(400, "Modu requires Chat Completions"));
+            }
+            let token = selection.backend.secret.as_deref().expect("validated Modu token");
+            let mut proofs = headers.iter().filter(|(name, _)| name == modu::PROOF);
+            if !proofs.next().is_some_and(|(_, proof)| modu::verify(token.as_bytes(), cx.channel().0, proof)) || proofs.next().is_some() {
+                return Err(RouteError::new(401, "invalid or missing X-Modu-Token"));
+            }
+            let mut value = HeaderValue::from_str(token).expect("validated credential");
+            value.set_sensitive(true);
+            upstream_headers.insert(modu::TOKEN, value);
+        }
         let source = match &head.body {
             BodyRef::Inline => body::Source::Inline(body),
             BodyRef::Series { id, count, len } => {
@@ -131,7 +145,6 @@ impl Relay {
             body::batch(source, models)?
         };
         let method = reqwest::Method::from_bytes(head.method.as_bytes()).map_err(|_| RouteError::new(400, "invalid method"))?;
-        let mut upstream_headers = to_header_map(&headers);
         selection.backend.auth_headers(head.api, &mut upstream_headers);
         if head.observe {
             upstream_headers.insert("accept-encoding", HeaderValue::from_static("identity"));
@@ -167,13 +180,21 @@ impl Relay {
         };
         let status = upstream.status();
         selection.capacity.observe_status(status);
-        if status.is_success() && head.api == apibond_wire::Api::Speech && head.resource.is_none()
+        if status.is_success()
+            && head.api == apibond_wire::Api::Speech
+            && head.resource.is_none()
             && let Some(id) = upstream.headers().get("x-speech-id").and_then(|value| value.to_str().ok())
-            && !id.is_empty() && id.len() <= 512 && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            && !id.is_empty()
+            && id.len() <= 512
+            && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
         {
             routing.remember(scope, provider, id.to_owned(), &alias, selection.backend_index);
         }
-        if head.observe && matches!(head.api, apibond_wire::Api::Responses | apibond_wire::Api::Videos) && upstream.status().is_success() && upstream.headers().get("content-encoding").is_some_and(|v| v != "identity") {
+        if head.observe
+            && matches!(head.api, apibond_wire::Api::Responses | apibond_wire::Api::Videos | apibond_wire::Api::Music)
+            && upstream.status().is_success()
+            && upstream.headers().get("content-encoding").is_some_and(|v| v != "identity")
+        {
             return Err(RouteError::new(502, "upstream ignored identity encoding on a state-producing response"));
         }
         let relayed = Relayed {
@@ -227,6 +248,7 @@ fn select(routing: &Routing, head: &CallHead, scope: Scope) -> Result<Option<(St
     for id in head.previous.iter().chain(&head.state).chain(&head.resource) {
         match routing.owner(scope, provider, id) {
             Some(owner) => owners.push(owner),
+            None if head.api == apibond_wire::Api::Music => return Err(RouteError::new(404, "unknown or expired music job")),
             None => unknown = true,
         }
     }
@@ -278,6 +300,9 @@ fn parse_scope(hex: &str) -> Result<Scope, RouteError> {
 fn to_header_map(headers: &Headers) -> HeaderMap {
     let mut map = HeaderMap::new();
     for (name, value) in headers {
+        if name.eq_ignore_ascii_case(modu::PROOF) || name.eq_ignore_ascii_case(modu::TOKEN) {
+            continue;
+        }
         if let (Ok(name), Ok(value)) = (HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_bytes(value)) {
             map.append(name, value);
         }

@@ -6,6 +6,8 @@
 //! id. Routing — which backend, pins, owners, capacity — is the worker's, at
 //! the moment it starts the call.
 
+mod music;
+
 use crate::Gateway;
 use crate::accept::{self, Accepted, Parts};
 use crate::answer::{self, CancelGuard, Extra};
@@ -22,7 +24,7 @@ use apibond_native::headers::clean_headers;
 use apibond_native::inspect::{self, Metadata};
 use apibond_native::multipart;
 use apibond_wire::names::{CALL, SPEECH_CONTROL, STATUS};
-use apibond_wire::{BodyRef, CallHead, Headers};
+use apibond_wire::{BodyRef, CallHead, Headers, modu};
 use axum::extract::Request;
 use axum::http::{HeaderMap, Method};
 use axum::response::Response;
@@ -43,8 +45,9 @@ fn wire_headers(headers: &HeaderMap) -> Headers {
 }
 
 pub async fn dispatch(gw: Arc<Gateway>, mut request: Request) -> Result<Response, ApiError> {
-    let mut observation = if request.method() == Method::POST { gw.telemetry.observe() } else { None };
-    let access = gw.tokens.authenticate(request.headers_mut(), |headers| gw.keys.authenticate(headers))?;
+    let access = gw.tokens.authenticate(&mut request, |headers| gw.keys.authenticate(headers))?;
+    let id = access.token_id();
+    let mut observation = if request.method() == Method::POST || id.is_some() { gw.telemetry.observe(id) } else { None };
     let result = dispatch_inner(gw, request, &access, true, observation.as_mut()).await;
     match observation {
         Some(observation) => observation.relay(result),
@@ -103,7 +106,7 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
     let header_model = header(request.headers(), "x-apibond-model")?;
     let explicit = header(request.headers(), "x-apibond-backend")?;
     let header_session = session::from_headers(request.headers())?;
-    let path_query = request.uri().path_and_query().map(|s| s.as_str()).unwrap_or(&path).to_string();
+    let path_query = if ep.api == Api::Music { music::upstream(&request)? } else { request.uri().path_and_query().map(|s| s.as_str()).unwrap_or(&path).to_string() };
     let (parts, body) = request.into_parts();
     let content_length = parts.headers.get("content-length").map(|v| v.to_str().ok().and_then(|s| s.parse::<usize>().ok()).ok_or_else(|| failure(400, "invalid Content-Length"))).transpose()?;
     let sink = Parts { producer: &gw.producer, inline_max: gw.config.events.inline_body_bytes, part_bytes: gw.config.events.part_bytes };
@@ -123,7 +126,13 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
         if parts.headers.get("content-encoding").is_some_and(|v| v != "identity") {
             return Err(failure(415, "compressed inspected JSON is not supported; send identity encoding"));
         }
-        let limit = if ep.multipart_model { gw.config.limits.max_upload_bytes.min(gw.config.limits.buffered_json_budget_bytes / 2) } else { gw.config.limits.max_json_bytes };
+        let limit = if ep.api == Api::Music {
+            gw.config.limits.max_json_bytes.min(65536)
+        } else if ep.multipart_model {
+            gw.config.limits.max_upload_bytes.min(gw.config.limits.buffered_json_budget_bytes / 2)
+        } else {
+            gw.config.limits.max_json_bytes
+        };
         if content_length.is_some_and(|n| n > limit) {
             return Err(failure(413, "JSON request exceeds byte limit"));
         }
@@ -139,6 +148,9 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
         let batch = path == "/v1/messages/batches";
         let inspect = move || {
             let data = accept::assemble(pieces, total);
+            if ep.api == Api::Music {
+                return music::create(data);
+            }
             let inspected = match boundary {
                 Some(boundary) => multipart::model(&data, &boundary).map(|model| {
                     let mut meta = Metadata::default();
@@ -164,7 +176,7 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
     }
     match path.as_str() {
         "/v1/audio/transcriptions" | "/v1/audio/translations" => meta.requires(Capability::AudioInput),
-        _ if ep.api == Api::Speech || path == "/v1/audio/speech" => meta.requires(Capability::AudioOutput),
+        _ if matches!(ep.api, Api::Speech | Api::Music) || path == "/v1/audio/speech" => meta.requires(Capability::AudioOutput),
         "/v1/images/generations" => meta.requires(Capability::ImageOutput),
         "/v1/images/edits" | "/v1/images/variations" => {
             meta.requires(Capability::ImageInput);
@@ -238,7 +250,9 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
         }
         None => {}
     }
-    if method == Method::POST && resource.is_none() && path != "/v1/messages/batches"
+    if method == Method::POST
+        && resource.is_none()
+        && path != "/v1/messages/batches"
         && let (Some(observation), Some(model)) = (observation.as_deref_mut(), alias.as_deref())
     {
         observation.model(model, &path, meta.single_completion);
@@ -326,7 +340,17 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
         body: body_ref,
         deadline_ms: gw.config.events.call_deadline_ms,
     };
-    let payload = head.encode(&wire_headers(&clean_headers(&parts.headers, true)), &inline);
+    let mut headers = wire_headers(&clean_headers(&parts.headers, true));
+    if head.method == "POST" && head.path_query == "/v1/chat/completions" {
+        let mut tokens = parts.headers.get_all(modu::TOKEN).iter();
+        if let Some(token) = tokens.next()
+            && tokens.next().is_none()
+            && !token.is_empty()
+        {
+            headers.push((modu::PROOF.into(), modu::sign(token.as_bytes(), answer.channel.0)));
+        }
+    }
+    let payload = head.encode(&headers, &inline);
     drop(inline);
     let event_type = if speech_control { SPEECH_CONTROL } else { CALL };
     let sent = gw.producer.send(Envelope::claimable(answer.channel, event_type, payload)).await.map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;

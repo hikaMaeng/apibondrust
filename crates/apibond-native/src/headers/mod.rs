@@ -17,6 +17,9 @@ pub fn clean_headers(source: &HeaderMap, request: bool) -> HeaderMap {
         {
             continue;
         }
+        if n == "x-modu-token" || n == "x-apibond-modu-proof" {
+            continue;
+        }
         if request && (matches!(n, "authorization" | "x-api-key" | "api-key" | "x-session-id" | "x-claude-code-session-id" | "x-codex-session-id") || n.starts_with("x-apibond-")) {
             continue;
         }

@@ -32,6 +32,7 @@ pub(super) struct Tail {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Usage {
     pub tokens: Option<u64>,
+    pub input: Option<u64>,
     pub failed: bool,
     pub ended: bool,
 }
@@ -67,12 +68,16 @@ impl Tail {
     pub(super) fn read(mut self) -> Usage {
         let bytes = self.bytes.make_contiguous();
         if !self.stream {
+            let mut input = None;
             let tokens = if self.clipped {
-                count_json_suffix(self.format, bytes)
+                count_json_suffix(self.format, bytes, &mut input)
             } else {
-                serde_json::from_slice(bytes).ok().and_then(|value| count(self.format, &value).or_else(|| timing_count(self.format, &value, "chat.completion")))
+                serde_json::from_slice(bytes).ok().and_then(|value| {
+                    input = input_count(self.format, &value);
+                    count(self.format, &value).or_else(|| timing_count(self.format, &value, "chat.completion"))
+                })
             };
-            return Usage { tokens, ..Usage::default() };
+            return Usage { tokens, input, ..Usage::default() };
         }
         let mut result = Usage::default();
         let mut timed_tokens = None;
@@ -89,6 +94,13 @@ impl Tail {
                     } else if let Ok(value) = serde_json::from_slice::<Value>(&data) {
                         let event_type = value["type"].as_str();
                         result.failed |= matches!(event_type, Some("error" | "response.failed")) || value["error"].is_object();
+                        let source = match (self.format, event_type) {
+                            (Format::Responses, Some("response.completed" | "response.incomplete")) => &value["response"],
+                            (Format::Messages, Some("message_start")) => &value["message"],
+                            (Format::Chat { .. }, _) | (Format::Messages, Some("message_delta")) => &value,
+                            _ => &Value::Null,
+                        };
+                        result.input = input_count(self.format, source).or(result.input);
                         let sample = match (self.format, event_type) {
                             (Format::Chat { .. }, _) => {
                                 timed_tokens = timing_count(self.format, &value, "chat.completion.chunk").or(timed_tokens);
@@ -122,7 +134,7 @@ impl Tail {
     }
 }
 
-fn count_json_suffix(format: Format, bytes: &[u8]) -> Option<u64> {
+fn count_json_suffix(format: Format, bytes: &[u8], input: &mut Option<u64>) -> Option<u64> {
     const KEY: &[u8] = b"\"usage\"";
     let mut candidate = Vec::with_capacity(bytes.len() + 1);
     // Rebuild the object from this field to its closing brace. Usage nested
@@ -131,11 +143,17 @@ fn count_json_suffix(format: Format, bytes: &[u8]) -> Option<u64> {
         candidate.clear();
         candidate.push(b'{');
         candidate.extend_from_slice(&bytes[offset..]);
-        if let Some(tokens) = serde_json::from_slice(&candidate).ok().and_then(|value| count(format, &value)) {
-            return Some(tokens);
+        if let Ok(value) = serde_json::from_slice(&candidate) {
+            *input = input_count(format, &value);
+            return count(format, &value);
         }
     }
     None
+}
+
+fn input_count(format: Format, value: &Value) -> Option<u64> {
+    let key = if matches!(format, Format::Chat { .. }) { "prompt_tokens" } else { "input_tokens" };
+    value["usage"][key].as_u64()
 }
 
 fn count(format: Format, value: &Value) -> Option<u64> {
@@ -168,20 +186,20 @@ mod tests {
         let mut tail = Tail::new(Format::Chat { single_completion: true }, "text/event-stream; charset=utf-8").unwrap();
         tail.append(&vec![b'x'; LIMIT * 2]);
         tail.append(b"\r\n\r\ndata: {\"choices\":[],\"us");
-        tail.append(b"age\":{\"completion_tokens\":31}}\r\n\r\ndata: [DONE]\r\n\r\n");
-        assert_eq!(tail.read(), Usage { tokens: Some(31), ended: true, failed: false });
+        tail.append(b"age\":{\"prompt_tokens\":14,\"completion_tokens\":31}}\r\n\r\ndata: [DONE]\r\n\r\n");
+        assert_eq!(tail.read(), Usage { input: Some(14), tokens: Some(31), ended: true, failed: false });
     }
 
     #[test]
     fn responses_and_messages_use_protocol_specific_events() {
         let mut tail = Tail::new(Format::Responses, "text/event-stream").unwrap();
         tail.append(b"data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"output_tokens\":12}}}\n\n");
-        assert_eq!(tail.read(), Usage { tokens: Some(12), ended: true, failed: false });
+        assert_eq!(tail.read(), Usage { input: None, tokens: Some(12), ended: true, failed: false });
         let mut tail = Tail::new(Format::Messages, "text/event-stream").unwrap();
         tail.append(
             b"data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":8}}\n\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":13}}\n\ndata: {\"type\":\"message_stop\"}\n\n",
         );
-        assert_eq!(tail.read(), Usage { tokens: Some(13), ended: true, failed: false });
+        assert_eq!(tail.read(), Usage { input: None, tokens: Some(13), ended: true, failed: false });
     }
 
     #[test]

@@ -1,8 +1,10 @@
 use crate::auth::{Scope, hex};
 use crate::errors::{ApiError, failure};
 use apibond_config::{AUTO_MODEL, Config};
-use axum::http::{HeaderMap, HeaderName};
+use axum::extract::{ConnectInfo, Request};
+use axum::http::HeaderName;
 use parking_lot::{Mutex, RwLock};
+use ring::hmac;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -10,6 +12,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
@@ -40,6 +43,7 @@ pub(crate) struct Store {
     path: Option<PathBuf>,
     settings: RwLock<Arc<Settings>>,
     write: Mutex<()>,
+    lan_proof: Option<Scope>,
 }
 
 #[derive(Deserialize)]
@@ -47,7 +51,6 @@ pub(crate) struct Store {
 pub(crate) enum Change {
     Issue,
     Delete { id: String },
-    SetEnabled { enabled: bool },
     Update { revision: String, id: String, header: String, disabled_models: BTreeSet<String> },
 }
 
@@ -57,6 +60,10 @@ pub(crate) struct Access {
 }
 
 impl Access {
+    pub(crate) fn token_id(&self) -> Option<[u8; 8]> {
+        self.token.as_ref().map(|token| token.digest[..8].try_into().unwrap())
+    }
+
     pub(crate) fn allows(&self, model: &str, config: &Config) -> bool {
         self.token.as_ref().is_none_or(|token| {
             !token.disabled_models.contains(model)
@@ -82,13 +89,25 @@ impl Store {
             Some(Err(err)) if err.kind() != io::ErrorKind::NotFound => return Err(format!("open token settings: {err}")),
             _ => Settings::default(),
         };
-        Ok(Self { path, settings: RwLock::new(Arc::new(settings)), write: Mutex::new(()) })
+        let lan_proof = match path.as_ref().map(|path| fs::read_to_string(path.with_file_name("ingress.key"))) {
+            Some(Ok(key)) if key.trim().len() >= 32 => Some(Sha256::digest(key.trim().as_bytes()).into()),
+            Some(Ok(_)) => return Err("invalid LAN proxy key".into()),
+            Some(Err(err)) if err.kind() != io::ErrorKind::NotFound => return Err(format!("read LAN proxy key: {err}")),
+            _ => None,
+        };
+        Ok(Self { path, settings: RwLock::new(Arc::new(settings)), write: Mutex::new(()), lan_proof })
     }
 
-    pub(crate) fn authenticate(&self, headers: &mut HeaderMap, fallback: impl FnOnce(&HeaderMap) -> Result<Scope, ApiError>) -> Result<Access, ApiError> {
+    pub(crate) fn authenticate(&self, request: &mut Request, fallback: impl FnOnce(&axum::http::HeaderMap) -> Result<Scope, ApiError>) -> Result<Access, ApiError> {
+        let via_proxy = request.headers_mut().remove("x-apibond-domain").is_some();
+        let lan = lan_client(request, self.lan_proof.as_ref(), via_proxy);
+        let direct = !via_proxy && (ip_authority(request) || docker_desktop_request(request));
+        let headers = request.headers_mut();
         let settings = self.settings.read().clone();
         let mut token = None;
-        let scope = if settings.enabled {
+        let scope = if settings.enabled && (direct || lan) {
+            [0; 32]
+        } else if settings.enabled {
             let mut credential = None;
             for name in settings.headers.iter().map(String::as_str) {
                 let mut values = headers.get_all(name).iter();
@@ -101,14 +120,12 @@ impl Store {
             }
             let (name, value) = credential.and_then(|(name, value)| value.map(|v| (name, v))).ok_or_else(invalid_credential)?;
             let digest: Scope = Sha256::digest(value.as_bytes()).into();
-            for entry in settings.tokens.values() {
-                if entry.digest.ct_eq(&digest).unwrap_u8() == 1 && name == entry.header {
-                    token = Some(entry.clone());
-                }
-            }
-            if token.is_none() {
+            let id = format!("{:016x}", u64::from_be_bytes(digest[..8].try_into().unwrap()));
+            let entry = settings.tokens.get(&id).ok_or_else(invalid_credential)?;
+            if entry.digest.ct_eq(&digest).unwrap_u8() != 1 || name != entry.header {
                 return Err(invalid_credential());
             }
+            token = Some(entry.clone());
             digest
         } else {
             fallback(headers)?
@@ -130,7 +147,6 @@ impl Store {
         let mut settings = (**self.settings.read()).clone();
         let mut issued = None;
         match change {
-            Change::SetEnabled { enabled } => settings.enabled = enabled,
             Change::Issue => {
                 if settings.tokens.len() >= MAX_TOKENS {
                     return Err(failure(409, "token limit reached"));
@@ -165,11 +181,11 @@ impl Store {
                 *entry = Arc::new(Token { digest: entry.digest, header, disabled_models });
             }
         }
+        settings.refresh();
         save(path, &settings).map_err(|err| {
             tracing::warn!(%err, "cannot save token settings");
             failure(503, "cannot save token settings")
         })?;
-        settings.update_headers();
         let result = json!({"settings": settings.view(config), "issued": issued});
         *self.settings.write() = Arc::new(settings);
         Ok(result)
@@ -177,7 +193,8 @@ impl Store {
 }
 
 impl Settings {
-    fn update_headers(&mut self) {
+    fn refresh(&mut self) {
+        self.enabled = !self.tokens.is_empty();
         self.headers = self.tokens.values().map(|token| token.header.clone()).collect();
     }
 
@@ -190,6 +207,55 @@ impl Settings {
         let auto_models = config.routing.auto.as_ref().map(|auto| [&auto.baseline_model, &auto.economy_model]);
         json!({"enabled": self.enabled, "revision": self.revision(), "tokens": tokens, "models": model_ids(config), "auto_models": auto_models})
     }
+}
+
+// Check both Host and the request target (HTTP/2 or absolute form) when present.
+fn authorities_match(request: &Request, matches: impl Fn(&axum::http::uri::Authority) -> bool) -> bool {
+    use axum::http::uri::Authority;
+    let mut hosts = request.headers().get_all("host").iter();
+    let target = request.uri().authority();
+    match hosts.next() {
+        Some(host) => hosts.next().is_none() && host.to_str().ok().and_then(|s| s.parse::<Authority>().ok()).as_ref().is_some_and(&matches) && target.is_none_or(matches),
+        None => target.is_some_and(matches),
+    }
+}
+
+fn ip_authority(request: &Request) -> bool {
+    authorities_match(request, |a| {
+        let host = a.host();
+        !a.as_str().contains('@') && host.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(host).parse::<IpAddr>().is_ok()
+    })
+}
+
+// Docker Desktop relays over loopback. See dashboard/apps/dashboard/docs/tokens.md#docker-desktop.
+fn docker_desktop_request(request: &Request) -> bool {
+    request.extensions().get::<ConnectInfo<SocketAddr>>().is_some_and(|peer| peer.0.ip().to_canonical().is_loopback())
+        && authorities_match(request, |a| !a.as_str().contains('@') && a.host().eq_ignore_ascii_case("host.docker.internal") && (!a.as_str().contains(':') || a.port_u16().is_some()))
+}
+
+// Only the native TCP ingress knows the signing key. NPM replaces both
+// headers from the PROXY v2 record before forwarding to the local socket.
+fn lan_client(request: &mut Request, proof: Option<&Scope>, via_proxy: bool) -> bool {
+    let supplied = request.headers_mut().remove("x-apibond-lan-proof");
+    let source = request.headers_mut().remove("x-apibond-peer");
+    let Some(peer) = request.extensions().get::<ConnectInfo<SocketAddr>>() else { return false };
+    let peer = peer.0.ip().to_canonical();
+    let ip = if via_proxy {
+        let (Some(secret), Some(signature), Some(source)) = (proof, supplied, source) else { return false };
+        let Some(ip) = source.to_str().ok().and_then(|s| s.parse::<IpAddr>().ok()) else { return false };
+        let key = hmac::Key::new(hmac::HMAC_SHA256, secret);
+        let tag = match ip {
+            IpAddr::V4(v4) => hmac::sign(&key, &v4.octets()),
+            IpAddr::V6(v6) => hmac::sign(&key, &v6.octets()),
+        };
+        if !peer.is_loopback() || hex(tag.as_ref().try_into().unwrap()).as_bytes().ct_eq(signature.as_bytes()).unwrap_u8() != 1 {
+            return false;
+        }
+        ip.to_canonical()
+    } else {
+        peer
+    };
+    matches!(ip, IpAddr::V4(ip) if ip.octets()[..2] == [192, 168])
 }
 
 fn model_ids(config: &Config) -> BTreeSet<&str> {
@@ -250,7 +316,7 @@ fn read(file: File) -> io::Result<Settings> {
     {
         return Err(io::Error::other("invalid token settings"));
     }
-    settings.update_headers();
+    settings.refresh();
     Ok(settings)
 }
 
@@ -279,4 +345,94 @@ fn save(path: &Path, settings: &Settings) -> io::Result<()> {
         let _ = fs::remove_file(temp);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+
+    #[test]
+    fn docker_desktop_requires_loopback_and_matching_authorities() {
+        let local = ConnectInfo("127.0.0.1:5000".parse::<SocketAddr>().unwrap());
+        let docker = "host.docker.internal:18180";
+        let request = |host: &str| Request::builder().extension(local).header("host", host);
+        for host in [docker, "HOST.DOCKER.INTERNAL"] {
+            assert!(docker_desktop_request(&request(host).body(Body::empty()).unwrap()));
+        }
+        for host in ["host.docker.internal.example", "user@host.docker.internal", "host.docker.internal:bad", "localhost"] {
+            assert!(!docker_desktop_request(&request(host).body(Body::empty()).unwrap()));
+        }
+        let target = "http://host.docker.internal:18180/v1/models";
+        assert!(docker_desktop_request(&Request::builder().extension(local).uri(target).body(Body::empty()).unwrap()));
+        for builder in [
+            Request::builder().header("host", docker),
+            request(docker).header("host", docker),
+            request(docker).uri("http://api.example/v1/models"),
+            request("api.example").uri(target),
+            request(docker).extension(ConnectInfo("172.18.0.2:5000".parse::<SocketAddr>().unwrap())).header("x-forwarded-for", "127.0.0.1"),
+        ] {
+            assert!(!docker_desktop_request(&builder.body(Body::empty()).unwrap()));
+        }
+    }
+
+    #[test]
+    fn lan_and_ip_ignore_credentials_while_remote_domains_require_them() {
+        let mut store = Store::open(None).unwrap();
+        store.lan_proof = Some(Sha256::digest(b"test-proof").into());
+        let mut settings = Settings::default();
+        let token = Token { digest: Sha256::digest(b"valid").into(), header: DEFAULT_HEADER.into(), disabled_models: BTreeSet::new() };
+        settings.tokens.insert(hex(&token.digest)[..16].into(), Arc::new(token));
+        settings.refresh();
+        *store.settings.write() = Arc::new(settings);
+        for (addr, proof, allowed) in [
+            ("192.168.0.1:40", "", true),
+            ("[::ffff:192.168.255.254]:40", "", true),
+            ("192.169.1.1:40", "", false),
+            ("10.0.0.1:40", "", false),
+            ("172.18.0.1:40", "test-proof", false),
+            ("127.0.0.1:40", "bad", false),
+            ("127.0.0.1:40", "test-proof", false),
+        ] {
+            let request = || {
+                let mut req = Request::builder().header("host", "api.example").header("x-apibond-lan-proof", proof).header("x-forwarded-for", "192.168.1.1").body(Body::empty()).unwrap();
+                req.extensions_mut().insert(ConnectInfo(addr.parse::<SocketAddr>().unwrap()));
+                req
+            };
+            let mut req = request();
+            assert_eq!(store.authenticate(&mut req, |_| panic!()).is_ok(), allowed);
+            assert!(!req.headers().contains_key("x-apibond-lan-proof"));
+            let mut req = request();
+            req.headers_mut().insert("authorization", "Bearer fake".parse().unwrap());
+            assert_eq!(store.authenticate(&mut req, |_| panic!()).is_ok(), allowed);
+            let mut req = request();
+            req.headers_mut().insert("authorization", "Bearer valid".parse().unwrap());
+            assert_eq!(store.authenticate(&mut req, |_| panic!()).ok().unwrap().token_id().is_none(), allowed);
+        }
+        let key = hmac::Key::new(hmac::HMAC_SHA256, &store.lan_proof.unwrap());
+        let signature = hex(hmac::sign(&key, &[192, 168, 0, 20]).as_ref().try_into().unwrap());
+        for (peer, ip, allowed) in [("127.0.0.1:40", "192.168.0.20", true), ("127.0.0.1:40", "192.168.0.21", false), ("10.0.0.1:40", "192.168.0.20", false)] {
+            let mut req = Request::builder()
+                .header("host", "api.example")
+                .header("x-apibond-domain", "1")
+                .header("x-apibond-peer", ip)
+                .header("x-apibond-lan-proof", &signature)
+                .header("authorization", "Bearer fake")
+                .body(Body::empty())
+                .unwrap();
+            req.extensions_mut().insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+            assert_eq!(store.authenticate(&mut req, |_| panic!()).is_ok(), allowed);
+            assert!(!req.headers().contains_key("x-apibond-peer"));
+        }
+        for host in ["192.168.0.6:18180", "10.1.2.3", "[::1]:18180", "[2001:db8::1]"] {
+            let mut req = Request::builder().header("host", host).header("authorization", "Bearer fake").body(Body::empty()).unwrap();
+            assert!(store.authenticate(&mut req, |_| panic!()).is_ok());
+            req.headers_mut().insert("x-apibond-domain", "1".parse().unwrap());
+            assert!(store.authenticate(&mut req, |_| panic!()).is_err());
+        }
+        for host in ["192.168.0.1.example", "foo@10.0.0.1", "localhost"] {
+            let req = Request::builder().header("host", host).body(Body::empty()).unwrap();
+            assert!(!ip_authority(&req));
+        }
+    }
 }

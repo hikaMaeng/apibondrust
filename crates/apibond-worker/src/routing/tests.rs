@@ -51,6 +51,41 @@ fn priorities_order_idle_backends_per_model_and_break_ties_by_registration() {
     assert_eq!(selection.backend.id, "server-a", "an upstream queue makes a backend busy");
 }
 
+#[test]
+fn priority_first_fills_each_tier_and_keeps_pins_on_reload() {
+    let mut cfg = config();
+    let mut template = cfg.backends["server-a"].clone();
+    template.capacity = 2;
+    cfg.backends.clear();
+    let model = cfg.models.get_mut("bonded-model").unwrap();
+    model.backends.clear();
+    for (id, priority) in [("slow", 3), ("mac-a", 2), ("mac-b", 2), ("fast", 1)] {
+        cfg.backends.insert(id.into(), template.clone());
+        model.backends.push(apibond_config::Binding { backend: id.into(), model: "actual".into(), priority: Some(priority), capabilities: None });
+    }
+    let table = RoutingTable::new(cfg.clone(), &ProcessEnv).unwrap();
+    let mut pinned = route("bonded-model", Some("existing"));
+    pinned.explicit = Some("slow");
+    assert_eq!(table.snapshot().try_select(&pinned).unwrap().unwrap().backend.id, "slow");
+    pinned.explicit = None;
+
+    cfg.models.get_mut("bonded-model").unwrap().priority_first = true;
+    table.apply(&serde_json::to_vec(&cfg).unwrap(), &ProcessEnv).unwrap();
+    let app = table.snapshot();
+    assert_eq!(app.try_select(&pinned).unwrap().unwrap().backend.id, "slow");
+    let mut explicit = route("bonded-model", None);
+    explicit.explicit = Some("mac-b");
+    assert_eq!(app.try_select(&explicit).unwrap().unwrap().backend.id, "mac-b");
+
+    let mut held = Vec::new();
+    for (i, expected) in ["fast", "fast", "mac-a", "mac-b", "mac-a", "mac-b", "slow", "slow"].iter().enumerate() {
+        let selection = app.try_select(&route("bonded-model", Some(&format!("new-{i}")))).unwrap().unwrap();
+        assert_eq!(&selection.backend.id, expected);
+        held.push(selection);
+    }
+    assert!(matches!(app.select(&route("bonded-model", None)), Selected::Full));
+}
+
 /// Ported from the original `shared_backend_capacity_and_map_lru`. A full
 /// backend is now `Full` (the call waits) instead of an immediate 503.
 #[test]

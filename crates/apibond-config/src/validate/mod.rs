@@ -12,6 +12,7 @@ pub fn reserved_header(name: &str) -> bool {
     matches!(
         name,
         "authorization"
+            | "x-modu-token"
             | "x-api-key"
             | "api-key"
             | "proxy-authorization"
@@ -178,6 +179,9 @@ impl Config {
                 }
             }
             match b.auth.scheme {
+                AuthScheme::ModuToken if b.apis != [Api::Openai] || url.host_str() != Some("127.0.0.1") || url.path().trim_end_matches('/') != "/cluster/v1" => {
+                    return Err(format!("backend {id}: modu_token requires a loopback OpenAI /cluster/v1 backend"));
+                }
                 AuthScheme::None if b.auth.env.is_some() => return Err(format!("backend {id}: auth none must not specify env")),
                 AuthScheme::None => (),
                 _ => {

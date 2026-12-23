@@ -67,7 +67,7 @@ pub async fn list(relay: &Relay, cx: &Context, run: [u8; 16], call: &CallHead, h
     for p in pool.into_iter().chain(routing.pools.values().filter(|_| pool.is_none())) {
         for binding in &p.bindings {
             let backend = &routing.backends[binding.backend];
-            if backend.config.apis.contains(&call.api) {
+            if backend.config.auth.scheme != apibond_config::AuthScheme::ModuToken && backend.config.apis.contains(&call.api) {
                 sources.entry(binding.backend).or_insert_with(|| (p.alias.clone(), binding.model.clone(), backend.clone()));
             }
         }

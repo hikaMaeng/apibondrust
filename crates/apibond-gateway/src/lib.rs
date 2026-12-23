@@ -114,8 +114,10 @@ impl Gateway {
         self.fanout.health().servers.iter().filter(|server| server.observing).count()
     }
 
-    fn health(&self) -> axum::Json<serde_json::Value> {
-        axum::Json(json!({"status":"ok","version":env!("CARGO_PKG_VERSION"),"event_servers_observed":self.observing()}))
+    fn health(&self) -> Response {
+        let observed = self.observing();
+        let (code, status) = if observed == 0 { (axum::http::StatusCode::SERVICE_UNAVAILABLE, "event_servers_unavailable") } else { (axum::http::StatusCode::OK, "ok") };
+        (code, axum::Json(json!({"status":status,"version":env!("CARGO_PKG_VERSION"),"event_servers_observed":observed}))).into_response()
     }
 }
 
@@ -143,8 +145,8 @@ async fn handle(State(gw): State<Arc<Gateway>>, mut request: Request) -> Respons
         Api::Openai
     };
     if path == "/healthz" && request.method() == Method::GET {
-        return match gw.tokens.authenticate(request.headers_mut(), |_| Ok([0; 32])) {
-            Ok(_) => gw.health().into_response(),
+        return match gw.tokens.authenticate(&mut request, |_| Ok([0; 32])) {
+            Ok(_) => gw.health(),
             Err(error) => errors::error(Api::Openai, error),
         };
     }

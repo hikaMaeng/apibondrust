@@ -97,7 +97,8 @@ impl Routing {
         } else {
             None
         };
-        let route = Route { alias: &alias, api: Api::Openai, scope, session: Some(session), explicit: None, owners: vec![], needs_pin: false, speech_control: false, capabilities: &[], batch_models: &[] };
+        let route =
+            Route { alias: &alias, api: Api::Openai, scope, session: Some(session), explicit: None, owners: vec![], needs_pin: false, speech_control: false, capabilities: &[], batch_models: &[] };
         let Some(mut selected) = self.try_select(&route)? else { return Ok(None) };
         if let Some(evict) = evict {
             sessions.pop(&evict);
@@ -226,7 +227,9 @@ impl Routing {
             return Err(RouteError::new(503, "no eligible backend has free capacity"));
         }
         let count = pool.bindings.len();
-        if pool.prioritized {
+        if pool.prioritized && self.config.models[r.alias].priority_first {
+            candidates.sort_by_key(|(position, binding, load, _)| (binding.priority, *load != 0, *position));
+        } else if pool.prioritized {
             candidates.sort_by_key(|(position, binding, load, _)| (*load != 0, binding.priority, *position));
         } else {
             let cursor = sessions.cursor;

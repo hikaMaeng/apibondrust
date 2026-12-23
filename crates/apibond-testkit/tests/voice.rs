@@ -4,8 +4,8 @@ use apibond_config::Config;
 use apibond_testkit::{serve::serve, stack::Stack};
 use axum::{
     Extension, Json, Router,
-    extract::ConnectInfo,
     body::{Body, Bytes},
+    extract::ConnectInfo,
     http::StatusCode,
     routing::{get, post},
 };
@@ -78,9 +78,7 @@ async fn voice_catalog_routing_stream_and_control_from_lan() {
     let lan_peer = ConnectInfo(SocketAddr::from(([192, 0, 2, 10], 53981)));
     let lan_proxy = serve(apibond_gateway::router(stack.gateway.clone()).layer(Extension(lan_peer))).await;
     let url = |path: &str| format!("{}{path}", lan_proxy.url);
-    let speech_request = |body: Value| {
-        stack.client.post(url("/v1/audio/speech")).header("content-type", "application/json").body(body.to_string())
-    };
+    let speech_request = |body: Value| stack.client.post(url("/v1/audio/speech")).header("content-type", "application/json").body(body.to_string());
     let models: Value = stack.client.get(url("/v1/models")).send().await.unwrap().json().await.unwrap();
     assert_eq!(models["data"][0]["apibond"]["apis"], json!(["transcriptions"]));
     assert_eq!(models["data"][1]["apibond"]["apis"], json!(["speech"]));
@@ -105,6 +103,18 @@ async fn voice_catalog_routing_stream_and_control_from_lan() {
     .unwrap();
 
     let form = "--bond\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nasr-local\r\n--bond\r\nContent-Disposition: form-data; name=\"file\"; filename=\"test.wav\"\r\n\r\nsample audio\r\n--bond--\r\n";
-    let transcript: Value = stack.client.post(url("/v1/audio/transcriptions")).header("content-type", "multipart/form-data; boundary=bond").body(form).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    let transcript: Value = stack
+        .client
+        .post(url("/v1/audio/transcriptions"))
+        .header("content-type", "multipart/form-data; boundary=bond")
+        .body(form)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
     assert_eq!(transcript["text"], "hello");
 }

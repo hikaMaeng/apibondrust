@@ -33,8 +33,8 @@ impl Buffer {
         self.enabled.store(true, Ordering::Relaxed);
     }
 
-    pub(crate) fn observe(self: &Arc<Self>) -> Option<Observation> {
-        self.enabled.load(Ordering::Relaxed).then(|| Observation { buffer: self.clone(), started: Instant::now(), model: None, format: None })
+    pub(crate) fn observe(self: &Arc<Self>, token_id: Option<[u8; 8]>) -> Option<Observation> {
+        self.enabled.load(Ordering::Relaxed).then(|| Observation { token_id, buffer: self.clone(), started: Instant::now(), model: None, format: None })
     }
 
     fn push(&self, record: Pending) {
@@ -56,6 +56,7 @@ impl Buffer {
 }
 
 pub(crate) struct Observation {
+    token_id: Option<[u8; 8]>,
     buffer: Arc<Buffer>,
     started: Instant,
     model: Option<String>,
@@ -74,8 +75,8 @@ impl Observation {
     }
 
     pub(crate) fn relay(mut self, result: Result<Response, ApiError>) -> Result<Response, ApiError> {
-        let Some(model) = self.model.take() else { return result };
-        let mut record = Pending::new(model);
+        let Some(model) = self.model.take().or_else(|| self.token_id.map(|_| String::new())) else { return result };
+        let mut record = Pending::new(model, self.token_id.take());
         let mut response = match result {
             Ok(response) => response,
             Err(error) => {
@@ -105,8 +106,8 @@ impl Observation {
 
 impl Drop for Observation {
     fn drop(&mut self) {
-        if let Some(model) = self.model.take() {
-            let mut record = Pending::new(model);
+        if let Some(model) = self.model.take().or_else(|| self.token_id.map(|_| String::new())) {
+            let mut record = Pending::new(model, self.token_id.take());
             record.finish(self.started, Outcome::Cancelled);
             self.buffer.push(record);
         }
@@ -123,6 +124,8 @@ enum Outcome {
 
 #[derive(Serialize)]
 pub(crate) struct Record {
+    token_id: Option<String>,
+    input_tokens: Option<u64>,
     model: String,
     backend: Option<String>,
     status: u16,
@@ -134,6 +137,7 @@ pub(crate) struct Record {
 }
 
 struct Pending {
+    token_id: Option<[u8; 8]>,
     model: String,
     backend: Option<String>,
     status: u16,
@@ -145,8 +149,8 @@ struct Pending {
 }
 
 impl Pending {
-    fn new(model: String) -> Self {
-        Self { model, backend: None, status: 0, outcome: Outcome::Cancelled, completed_at_ms: 0, duration_ms: 0, first_byte_ms: None, tail: None }
+    fn new(model: String, token_id: Option<[u8; 8]>) -> Self {
+        Self { token_id, model, backend: None, status: 0, outcome: Outcome::Cancelled, completed_at_ms: 0, duration_ms: 0, first_byte_ms: None, tail: None }
     }
 
     fn finish(&mut self, started: Instant, outcome: Outcome) {
@@ -168,6 +172,8 @@ impl Pending {
             self.outcome
         };
         Record {
+            token_id: self.token_id.map(|id| format!("{:016x}", u64::from_be_bytes(id))),
+            input_tokens: if matches!(outcome, Outcome::Complete) { usage.input } else { None },
             model: self.model,
             backend: self.backend,
             status: self.status,
@@ -247,10 +253,10 @@ mod tests {
     fn drain_bound_covers_full_buffer_and_replaces_oldest_entry() {
         let buffer = Buffer::default();
         buffer.enable();
-        buffer.push(Pending::new("oldest".into()));
+        buffer.push(Pending::new("oldest".into(), None));
         let identifier = "\\".repeat(512);
         for _ in 0..CAPACITY {
-            let mut pending = Pending::new(identifier.clone());
+            let mut pending = Pending::new(identifier.clone(), Some([255; 8]));
             pending.backend = Some(identifier.clone());
             buffer.push(pending);
         }
@@ -264,10 +270,10 @@ mod tests {
     #[test]
     fn dropping_after_the_model_is_known_records_a_pre_header_cancellation() {
         let buffer = Arc::new(Buffer::default());
-        assert!(buffer.observe().is_none());
+        assert!(buffer.observe(None).is_none());
         buffer.enable();
-        drop(buffer.observe().unwrap());
-        let mut observation = buffer.observe().unwrap();
+        drop(buffer.observe(None).unwrap());
+        let mut observation = buffer.observe(None).unwrap();
         observation.model("fixture", "/v1/chat/completions", true);
         drop(observation);
         let records = buffer.drain();

@@ -97,13 +97,20 @@ async fn managed_tokens_apply_live_and_survive_gateway_restart() {
         assert_eq!(response.headers()["cache-control"], "no-store");
         serde_json::from_str::<Value>(&response.text().await.unwrap()).unwrap()
     };
-    let models = |url: &str| f.client().get(format!("{url}/v1/models"));
-    let request = |url: &str, path: &str, body: Value| f.client().post(format!("{url}{path}")).header("content-type", "application/json").body(body.to_string());
+    let models = |url: &str| f.client().get(format!("{url}/v1/models")).header("host", "api.example");
+    let request = |url: &str, path: &str, body: Value| f.client().post(format!("{url}{path}")).header("host", "api.example").header("content-type", "application/json").body(body.to_string());
     let server = start().await;
     let url = &server.url;
     assert_eq!(models(url).send().await.unwrap().status(), 200);
+    assert_eq!(models(url).bearer_auth("unused").send().await.unwrap().status(), 200);
     assert_eq!(f.client().get(format!("{url}/admin/tokens")).send().await.unwrap().status(), 401);
     let first = change(url, json!({"action":"issue"}), 200).await;
+    assert_eq!(first["settings"]["enabled"], true);
+    let docker = |path: &str| f.client().get(format!("{url}{path}")).header("host", "host.docker.internal:18180");
+    assert_eq!(docker("/v1/models").send().await.unwrap().status(), 200);
+    assert_eq!(docker("/v1/models").header("x-apibond-domain", "1").send().await.unwrap().status(), 401);
+    assert_eq!(docker("/admin/healthz").send().await.unwrap().status(), 401);
+    assert_eq!(models(url).header("x-forwarded-for", "192.168.0.5").header("x-real-ip", "192.168.0.5").send().await.unwrap().status(), 401);
     let second = change(url, json!({"action":"issue"}), 200).await;
     assert_eq!(first["settings"]["tokens"][0]["header"], "authorization");
     assert_eq!(first["settings"]["tokens"][0]["disabled_models"], json!([]));
@@ -113,9 +120,9 @@ async fn managed_tokens_apply_live_and_survive_gateway_restart() {
     let other = second["issued"]["secret"].as_str().unwrap();
     assert_ne!(token, other);
 
-    let enabled = change(url, json!({"action":"set_enabled","enabled":true}), 200).await;
-    assert_eq!(f.client().get(format!("{url}/healthz")).send().await.unwrap().status(), 401);
-    assert_eq!(f.client().get(format!("{url}/healthz")).bearer_auth(token).send().await.unwrap().status(), 200);
+    let enabled = &second;
+    assert_eq!(f.client().get(format!("{url}/healthz")).header("host", "api.example").send().await.unwrap().status(), 401);
+    assert_eq!(f.client().get(format!("{url}/healthz")).header("host", "api.example").bearer_auth(token).send().await.unwrap().status(), 200);
     assert_eq!(f.client().get(format!("{url}/admin/healthz")).bearer_auth(ADMIN).send().await.unwrap().status(), 200);
     for credential in [None, Some(ADMIN), Some("invalid")] {
         let mut request = models(url);
@@ -125,6 +132,9 @@ async fn managed_tokens_apply_live_and_survive_gateway_restart() {
         assert_eq!(request.send().await.unwrap().status(), 401);
     }
     assert_eq!(models(url).bearer_auth(token).send().await.unwrap().status(), 200);
+    let direct = f.client().get(format!("{url}/v1/models"));
+    assert_eq!(direct.try_clone().unwrap().send().await.unwrap().status(), 200);
+    assert_eq!(direct.bearer_auth("invalid").send().await.unwrap().status(), 200);
     let denied_before = f.seen().len();
     let batch = json!({"requests":[{"custom_id":"a","params":{"model":"bonded-model"}},{"custom_id":"b","params":{"model":"restricted-model"}}]});
     let changed = change(
@@ -160,10 +170,17 @@ async fn managed_tokens_apply_live_and_survive_gateway_restart() {
     );
     assert_eq!(request(url, "/v1/responses", json!({"input":"no explicit model"})).header("x-bond-token", token).send().await.unwrap().status(), 403);
     assert_eq!(f.seen().len(), denied_before);
+    let direct =
+        f.client().post(format!("{url}/v1/chat/completions")).header("content-type", "application/json").header("x-bond-token", token).body(r#"{"model":"restricted-model"}"#).send().await.unwrap();
+    assert_eq!(direct.status(), 200);
+    direct.bytes().await.unwrap();
+    assert!(!f.seen().last().unwrap().headers.contains_key("x-bond-token"));
     let response = request(url, "/v1/chat/completions", json!({"model":"bonded-model"})).header("x-bond-token", token).send().await.unwrap();
     assert_eq!(response.status(), 200);
     response.bytes().await.unwrap();
-    assert!(!f.seen().last().unwrap().headers.contains_key("x-bond-token"));
+    let upstream = f.seen().pop().unwrap();
+    assert!(!upstream.headers.contains_key("x-bond-token"));
+    assert_eq!(serde_json::from_slice::<Value>(&upstream.body).unwrap(), json!({"model":"actual-model"}));
     let response = request(url, "/v1/chat/completions", json!({"model":"restricted-model"})).bearer_auth(other).send().await.unwrap();
     assert_eq!(response.status(), 200);
     response.bytes().await.unwrap();
@@ -171,6 +188,11 @@ async fn managed_tokens_apply_live_and_survive_gateway_restart() {
     let on_disk = std::fs::read_to_string(dir.join(".apibond/tokens.json")).unwrap();
     assert!(!on_disk.contains(token) && !on_disk.contains(other));
     assert!(!changed["settings"].to_string().contains(token));
+    let drain = f.client().post(format!("{url}/admin/telemetry/drain")).bearer_auth(ADMIN).send().await.unwrap();
+    let stats: Value = serde_json::from_str(&drain.text().await.unwrap()).unwrap();
+    assert!(stats["records"].as_array().unwrap().iter().any(|r| r["token_id"] == id && r["model"] == "bonded-model"));
+    assert!(!stats.to_string().contains(token));
+    std::fs::write(dir.join(".apibond/tokens.json"), on_disk.replace("\"enabled\": true", "\"enabled\": false")).unwrap();
     drop(server);
 
     let restarted = start().await;
@@ -180,7 +202,9 @@ async fn managed_tokens_apply_live_and_survive_gateway_restart() {
     change(url, json!({"action":"delete","id":id}), 200).await;
     assert_eq!(models(url).header("x-bond-token", token).send().await.unwrap().status(), 401);
     assert_eq!(models(url).bearer_auth(other).send().await.unwrap().status(), 200);
-    change(url, json!({"action":"set_enabled","enabled":false}), 200).await;
+    assert_eq!(models(url).send().await.unwrap().status(), 401);
+    let last = change(url, json!({"action":"delete","id":second["issued"]["id"]}), 200).await;
+    assert_eq!(last["settings"]["enabled"], false);
     assert_eq!(models(url).send().await.unwrap().status(), 200);
     let response = request(url, "/v1/chat/completions", json!({"model":"bonded-model"})).header("x-bond-token", token).send().await.unwrap();
     assert_eq!(response.status(), 200);

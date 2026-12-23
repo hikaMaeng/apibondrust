@@ -1,0 +1,30 @@
+{
+  "backends": {
+    "modu-adot": {
+      "base_url": "http://127.0.0.1:18765/cluster/v1",
+      "apis": ["openai"],
+      "capacity": 2,
+      "auth": { "scheme": "modu_token", "env": "APIBOND_MODU_TOKEN" },
+      "health_path": "/cluster/health"
+    },
+    "modu-kakao": {
+      "base_url": "http://127.0.0.1:18765/cluster/v1",
+      "apis": ["openai"],
+      "capacity": 2,
+      "auth": { "scheme": "modu_token", "env": "APIBOND_MODU_TOKEN" },
+      "health_path": "/cluster/health"
+    },
+    "modu-goover": {
+      "base_url": "http://127.0.0.1:18765/cluster/v1",
+      "apis": ["openai"],
+      "capacity": 2,
+      "auth": { "scheme": "modu_token", "env": "APIBOND_MODU_TOKEN" },
+      "health_path": "/cluster/health"
+    }
+  },
+  "models": {
+    "adot": { "backends": [{ "backend": "modu-adot", "model": "adot", "capabilities": ["image_input"] }] },
+    "kakao": { "backends": [{ "backend": "modu-kakao", "model": "kakao", "capabilities": ["image_input"] }] },
+    "goover": { "backends": [{ "backend": "modu-goover", "model": "goover", "capabilities": [] }] }
+  }
+}

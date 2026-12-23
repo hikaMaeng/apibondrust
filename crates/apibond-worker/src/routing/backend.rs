@@ -95,7 +95,9 @@ impl Backend {
     }
 
     pub fn auth_headers(&self, api: Api, headers: &mut HeaderMap) {
-        if let Some(secret) = &self.secret {
+        if let Some(secret) = &self.secret
+            && self.config.auth.scheme != AuthScheme::ModuToken
+        {
             let scheme = match self.config.auth.scheme {
                 AuthScheme::Auto if api == Api::Anthropic => AuthScheme::XApiKey,
                 AuthScheme::Auto => AuthScheme::Bearer,

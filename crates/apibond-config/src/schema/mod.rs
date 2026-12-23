@@ -265,6 +265,7 @@ pub enum AuthScheme {
     Bearer,
     #[serde(alias = "x-api-key")]
     XApiKey,
+    ModuToken,
 }
 
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
@@ -272,6 +273,8 @@ pub enum AuthScheme {
 pub struct ModelConfig {
     #[serde(default)]
     pub allow_raw: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub priority_first: bool,
     pub backends: Vec<Binding>,
 }
 
