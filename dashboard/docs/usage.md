@@ -1,12 +1,18 @@
-# Windows에서 시작하기
+# 운영 배포와 로컬 개발
 
-Docker Desktop을 켜고 네이티브 apibond를 관리하는 Windows 계정에서 저장소 루트 기준으로 실행합니다. Python 3, Node.js, npm, Git Bash가 필요합니다.
+저장소 루트에서 운영 배포를 시작합니다. [배포 절차](../../deploy/helios/README.md)의 Git 및 시험 조건을 확인하세요.
 
 ```powershell
-powershell -NoProfile -File .\dashboard\start-dashboard.ps1
+powershell -NoProfile -File .\deploy\helios\Deploy-Helios.ps1
 ```
 
-스크립트가 Windows 브리지를 시작한 뒤 `npm run deploy dashboard`로 화면을 띄웁니다. 접속 주소는 `http://127.0.0.1:18182`입니다. 대시보드 컨테이너가 이미 실행 중이면 `-BridgeOnly`로 Windows 브리지만 올릴 수 있습니다.
+운영 접속 주소는 `https://apibond.neurondev.net/admin/`입니다. 로컬 Docker 개발이 필요한 경우 Docker Desktop과 별도 테스트용 APIBOND 설정으로 다음 명령을 실행합니다.
+
+```powershell
+powershell -NoProfile -File .\dashboard\start-dashboard.ps1 -DockerDevelopment
+```
+
+`-BridgeOnly`는 로컬 개발용 브리지만 시작합니다. 운영 전달 포트와 겹치지 않는 테스트 환경에서 실행하세요.
 
 대시보드 네트워크는 기본 주소 풀의 여유와 관계없이 `10.253.243.0/29`를 사용합니다. 다른 네트워크가 이 대역을 사용 중이면 `DASHBOARD_DOCKER_SUBNET`에 빈 대역을 지정하세요.
 

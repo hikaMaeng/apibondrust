@@ -1,6 +1,6 @@
 # apibond 대시보드
 
-Windows에서 실행하는 apibond의 상태를 확인하고, 재기동하거나 테스트 요청을 보낼 수 있는 로컬 웹 대시보드입니다. Docker는 대시보드만 실행합니다.
+APIBOND 상태를 확인하고 재기동하거나 테스트 요청을 보낼 수 있는 웹 대시보드입니다. 운영 대시보드는 헬리오스의 Windows 네이티브 프로세스로 실행합니다. [운영 주소](https://apibond.neurondev.net/admin/) · [배포 절차](../deploy/helios/README.md)
 
 | Topic | Path |
 | --- | --- |

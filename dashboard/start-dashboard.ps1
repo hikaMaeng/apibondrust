@@ -1,8 +1,12 @@
 [CmdletBinding()]
-param([switch]$BridgeOnly)
+param([switch]$BridgeOnly, [switch]$DockerDevelopment)
 
 $ErrorActionPreference = 'Stop'
 $base = $PSScriptRoot
+if (-not $BridgeOnly -and -not $DockerDevelopment) {
+    & (Join-Path (Split-Path $base) 'deploy/helios/Deploy-Helios.ps1')
+    exit $LASTEXITCODE
+}
 $dockerDir = Join-Path $base 'apps/dashboard/docker'
 $envFile = Join-Path $dockerDir '.env'
 $bridgeScript = Join-Path $base 'host/bridge.py'
@@ -85,7 +89,7 @@ if (-not $BridgeOnly) {
     }
     Push-Location -LiteralPath $base
     try {
-        npm.cmd run deploy dashboard
+        npm.cmd run deploy:docker dashboard
         if ($LASTEXITCODE -ne 0) { throw "Dashboard deploy failed ($LASTEXITCODE)" }
     } finally {
         Pop-Location

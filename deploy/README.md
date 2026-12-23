@@ -2,6 +2,8 @@
 
 apibond는 전용 ruvent 이벤트 서버와 워커, 게이트웨이를 한 릴리스로 설치한다. 운영 게이트웨이의 추론·관리 HTTP 포트는 `18180`, 이벤트 서버 주소는 `127.0.0.1:7400`이다. 채팅 등 다른 앱은 각자의 이벤트 서버 주소와 설정을 사용한다.
 
+현재 운영 환경은 헬리오스다. 실제 운영 배포는 [헬리오스 배포 절차](helios/README.md)에 따라 `powershell -NoProfile -File .\deploy\helios\Deploy-Helios.ps1`로 실행한다. 아래 설치 및 프로세스 관리 명령은 로컬 시험과 운영 장애 진단에 쓰는 저수준 명령이다.
+
 ## 릴리스 만들기
 
 apibondrust 루트에서 실행한다. 게이트웨이와 워커는 `Cargo.lock`으로 빌드하고, 이벤트 서버는 ruvent `v0.2.1` 태그로 설치한다.
@@ -39,6 +41,20 @@ python deploy/apibond-live.py restart
 ~~~
 
 등록과 해제는 반복 실행할 수 있다. 해제는 다음 로그인 때 시작하는 작업만 제거한다. 자동 시작의 표준 출력과 오류는 `runtime-logs/logon-*.log`에서 확인한다.
+
+## 장애 감시
+
+대시보드의 Windows 관리 모듈은 브라우저를 닫아도 동작한다. 게이트웨이와 워커에는 감시 작업을 추가하지 않는다.
+
+* [웹 감시기](../dashboard/host/supervision/web/check.py)는 로그인 시 Windows 작업 `ApibondRust-Dashboard-Monitor`로 실행된다. 처음 설치할 때 `dashboard/host/supervision/web/install.ps1 -WebPort 18182 -BridgePort 18183`에 실제 호스트 포트를 지정한다. 상태와 이력은 `%LOCALAPPDATA%\ApiBond\dashboard-monitor` 아래 `status.json`과 `events.jsonl`에서 확인한다. 점검 중에는 이 폴더에 `maintenance` 파일을 두면 웹과 브리지 감시를 일시 중지한다.
+* 1분마다 웹의 `/health`와 브리지의 인증 전 응답을 확인한다. 3회 연속 실패하면 Compose 프로젝트와 서비스, 작업 폴더를 대조한다. 실행 중인 웹 컨테이너는 Docker 상태가 `unhealthy`이고 포트가 일치할 때만 재시작한다. 종료 코드가 0, 137, 143이면 그대로 둔다. 브리지에 연결할 수 없고 포트가 닫혔을 때는 `-BridgeOnly`로 시작한다. 각 구성 요소마다 15분에 두 번까지만 복구를 시도한다.
+* [프로세스 감시기](../dashboard/host/supervision/native/watch.py)는 보호 설정이 있는 설치에서 Ruvent, 워커, 게이트웨이의 프로세스 핸들을 각각 받는다. 정상 종료 시 함께 끝난다. 비정상 종료 시 `managed-runtime.json`의 `protection.home`에 종료 코드, 오류 파일 경로와 복구 결과를 남긴다. [운영 관리자](ruvent_recovery.py)는 종료한 프로세스와 현재 관리 대상의 생성 시각, 릴리스와 볼륨을 대조하고 해당 프로세스만 시작한다. 워커와 게이트웨이는 Ruvent가 포트를 연 뒤 시작한다.
+* Ruvent를 시작하기 전에는 저널 식별자, 잠금, 쓰기와 동기화도 확인한다. 저널을 복사해 CRC를 검사한 뒤 복사본에서 같은 릴리스를 실행해 복구 여부를 판단한다. 자동 복구 시 원본의 사본은 `incident-<생성시각>`에 보존한다.
+* 복구가 막히면 `events.jsonl`, `watch.log`, `replay.log`와 서버의 `stderr.log`를 확인한다. 손상되거나 사라진 저널을 빈 폴더로 대체하지 않는다. 원인을 해결한 뒤 `python deploy/apibond-live.py start --component server`로 기존 저널을 검증하고 시작한다. 감시기는 15분에 두 번까지만 자동 기동을 시도한다.
+
+이벤트 서버 관찰 연결이 모두 끊기면 게이트웨이의 `/healthz`와 `/admin/healthz`는 HTTP 503과 `event_servers_observed=0`을 반환한다. 복구 후에는 HTTP 200과 연결 수를 확인하고 `/status`에서 워커 설정을 대조한다.
+
+격리 시험은 `python tests/live/ruvent_recovery.py <릴리스 폴더> <임시 폴더>`로 실행한다. 임시 폴더는 로컬 앱 데이터와 다른 볼륨에 둔다. 웹 감시 조건은 `python dashboard/host/supervision/web/test_check.py`로 확인한다.
 
 ## 업그레이드와 복구
 

@@ -1,0 +1,7 @@
+[
+  { "action": "goto", "url": "https://apibond.neurondev.net/admin/?lang=ko" },
+  { "action": "assertRole", "role": "main" },
+  { "action": "assertRole", "role": "heading", "name": "관리자 로그인" },
+  { "action": "assertRole", "role": "button", "name": "로그인" },
+  { "action": "screenshot", "name": "admin-sign-in" }
+]

@@ -13,8 +13,10 @@
     "build": "turbo run build",
     "test": "turbo run test",
     "lint": "turbo run lint",
-    "deploy": "bash scripts/deploy.sh",
-    "deploy:all": "bash scripts/deploy.sh --all"
+    "deploy": "powershell -NoProfile -File ../deploy/helios/Deploy-Helios.ps1",
+    "deploy:all": "npm run deploy",
+    "deploy:docker": "bash scripts/deploy.sh",
+    "deploy:docker:all": "bash scripts/deploy.sh --all"
   },
   "devDependencies": {
     "turbo": "2.9.12",
