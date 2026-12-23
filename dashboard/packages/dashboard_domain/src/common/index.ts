@@ -5,7 +5,7 @@ export const serviceDomain = Object.freeze({
 
 export type { Component, ComponentName, GeneratedImage, ModelRoutes, Models, NativeStatus, Probe, Restart,
   TestKind, TestRequest, TestResult, VideoJob } from "./native.js";
-export { maxTestAudioBytes } from "./native.js";
+export { maxTestAudioBytes, maxMeshImageBytes } from "./native.js";
 export { backendApis } from "./settings.js";
 export type { BackendAuthScheme, BackendSettings, Binding, ModelSettings, ToolProfiles } from "./settings.js";
 export type { ClassifierInventory } from "./classifiers.js";

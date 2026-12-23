@@ -22,12 +22,12 @@ runtimes.
 ## Deployed service
 
 ```sh
-npm run deploy dashboard
+npm run deploy
 ```
 
-The deploy verifies the published port and `GET /health` itself and prints the
-evidence in its report block. Treat that server as the test target; do not
-verify against a dev server and call the deployment tested.
+Run from `dashboard/`. The Helios deployment verifies the runtime, public
+dashboard, API model list and inference. Test changed features at
+`https://apibond.neurondev.net/admin/` after deployment and record their outcome.
 
 ## Browser
 
@@ -56,3 +56,7 @@ For [backend management](../src/front/settings/backends/index.tsx#L10), open
 Verify that the submitted revision and model bindings match the snapshot, that
 only the selected backend changes, and that linked backends cannot be deleted.
 For model statistics, use the Statistics link, the Model selector, and the Last hour and Last 24 hours buttons. Assert the model heading, the Backend table, and the empty or unavailable state by role and accessible name. Use an isolated gateway fixture and an isolated dashboard database.
+
+## [Mesh checks](mesh.md)
+
+Select the 3D tab and follow its test link. Choose a PNG by the source image label. Generate a GLB, rotate the preview, reset the view and verify the download. Check that the chat selector omits this alias. Run the Python bridge tests with `python -m unittest discover -s host` from the dashboard root.

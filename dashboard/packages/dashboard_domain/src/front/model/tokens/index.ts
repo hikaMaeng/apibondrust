@@ -5,7 +5,6 @@ type Settings = { enabled: boolean; revision: string; models: string[]; auto_mod
 type Issued = { id: string; secret: string };
 type Change = { action: "issue" }
   | { action: "delete"; id: string }
-  | { action: "set_enabled"; enabled: boolean }
   | ({ action: "update"; revision: string } & Token);
 
 export const tokenModel = (() => {
@@ -72,7 +71,6 @@ export const tokenModel = (() => {
     refresh: () => perform(async () => { view.settings = await request<Settings>("tokens"); }),
     issue: () => change({ action: "issue" }),
     remove: (id: string) => change({ action: "delete", id }),
-    setEnabled: (enabled: boolean) => change({ action: "set_enabled", enabled }),
     dismiss() {
       if (!view.issued) return;
       view.issued = undefined;

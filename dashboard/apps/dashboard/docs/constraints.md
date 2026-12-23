@@ -46,3 +46,7 @@ player named **Generated video**. Both expose a **Download** link.
 Removing or renaming any of these is a breaking change for the smoke tests.
 Prefer adding a new hook over repurposing one.
 The Statistics link opens a single main region with a Model selector and pressed-state period buttons. Model detail has a heading with the model alias. Browser tests use those names, the Backend table, and the status or alert shown for loading, empty, and unavailable data.
+
+## [3D tests](mesh.md)
+
+The 3D tab and the image upload use the public model alias. Keep the OpenAI backend mapping. The test form uses accessible file, resolution and format labels. The GLB canvas has an image role and a translated name.

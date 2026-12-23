@@ -1,0 +1,31 @@
+.mesh-upload {
+  position: relative;
+  display: grid;
+  place-items: center;
+  gap: 8px;
+  min-block-size: 132px;
+  padding: 14px;
+  background: var(--sunken);
+  border: 1px dashed var(--control-border);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.mesh-upload:focus-within, .mesh-upload:hover { border-color: var(--focus); }
+.mesh-upload input { position: absolute; inset: 0; opacity: 0; height: 100%; cursor: pointer; }
+.mesh-upload img { max-height: 172px; object-fit: contain; }
+.mesh-options { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.mesh-options select { margin-block-start: 5px; }
+.mesh-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.mesh-result, .mesh-viewer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.mesh-viewer canvas {
+  width: 100%;
+  height: clamp(245px, 42vh, 420px);
+  cursor: grab;
+  background: radial-gradient(ellipse at center, #343c45, #20242a);
+  border-radius: var(--radius-control);
+}
+.mesh-viewer canvas:active { cursor: grabbing; }
+.mesh-viewer .mesh-tools { color: var(--muted); font-size: var(--text-small); }
+.mesh-test-link { display: inline-block; color: var(--focus); margin-block-end: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.test-grid:has(.mesh-upload) > * { min-width: 0; }

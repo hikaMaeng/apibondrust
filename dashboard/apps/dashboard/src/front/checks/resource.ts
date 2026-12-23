@@ -1,4 +1,6 @@
 export enum RSC {
+  CHECKS_API_MESH_TEXT = "checks.api.mesh.text",
+  CHECKS_MESH_MISSING_MESSAGE = "checks.mesh.missing.message",
   CHECKS_PAGE_TITLE_TEXT = "checks.page.title.text",
   CHECKS_PAGE_SUBTITLE_TEXT = "checks.page.subtitle.text",
   CHECKS_LINK_TITLE_TEXT = "checks.link.title.text",

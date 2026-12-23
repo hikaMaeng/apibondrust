@@ -14,6 +14,7 @@ const roles = {
 } as const;
 const componentNames = Object.keys(roles) as ComponentName[];
 const time = new Intl.DateTimeFormat(language, { timeStyle: "medium" });
+const loadedEntry = new URL(import.meta.url).pathname.split("/").pop();
 
 export function Overview() {
   const status = useSyncExternalStore(statusModel.subscribe, statusModel.read);
@@ -21,6 +22,7 @@ export function Overview() {
   const [submitting, setSubmitting] = useState(false);
   const [failure, setFailure] = useState(false);
   const data = status.data;
+  const updateAvailable = data?.dashboardEntry && loadedEntry !== data.dashboardEntry;
   const restart = data?.restart;
   const restarting = restart?.state === "running";
   useEffect(() => {
@@ -72,6 +74,13 @@ export function Overview() {
           </Button>
         </div>
       </div>
+
+      {updateAvailable && <div className="notice section-heading" role="status">
+        <span>{t[RSC.OPS_OVERVIEW_UPDATE_MESSAGE]}</span>
+        <Button variant="outline" size="sm" onClick={() => location.reload()}>
+          {t[RSC.OPS_OVERVIEW_RELOAD_BUTTON]}
+        </Button>
+      </div>}
 
       <section className="system-panel" aria-labelledby="system-title">
         <div className="system-heading">

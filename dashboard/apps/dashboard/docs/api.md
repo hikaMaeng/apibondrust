@@ -2,11 +2,16 @@
 
 ## HTTP
 
+The dashboard checks the [administrator session](login.md) on all native routes except the three login endpoints below. Missing sessions return HTTP 401.
+
 | Route | Response | Defined in |
 | --- | --- | --- |
 | `GET /health` | `{ "status": "ok", "service": "dashboard" }` | `src/server/app.ts#createApp` |
 | `GET /api/health` | same payload as `/health` | `src/server/app.ts#createApp` |
-| `GET /api/native/status` | Native PIDs, releases, gateway probe, request counts, restart state and verified model bindings | [nativeRoutes](../src/server/native/index.ts) |
+| `GET /api/native/auth/session` | Current sign-in state | [openLogin](../src/server/login/index.ts) |
+| `POST /api/native/auth/login`, `POST /api/native/auth/logout` | Start or revoke a session | [openLogin](../src/server/login/index.ts) |
+| `GET /api/native/token-usage` | Requests, successful responses and sampled token counts by ID for 30 UTC dates | [Telemetry.token_usage](../../../host/telemetry.py) |
+| `GET /api/native/status` | Native PIDs, releases, gateway probe, request counts, restart state and verified model bindings. The dashboard adds the [entry script filename](../src/server/app.ts#dashboardEntry) as `dashboardEntry` when available so open tabs can detect a new build. | [nativeRoutes](../src/server/native/index.ts) |
 | `GET /api/native/models` | Model IDs, chat IDs and the model IDs each service test accepts | [Runtime.models](../../../host/runtime.py#L165) |
 | `GET /api/native/voices` | Registered voice IDs and names for the speech test | [Runtime.voices](../../../host/runtime.py) |
 | `GET /api/native/classifiers` | Upstream decision model inventory, load status and verified apibond mappings | [nativeRoutes](../src/server/native/index.ts) |
@@ -53,3 +58,7 @@ and forwards byte ranges for video playback and download.
 
 `createApp` is separated from listening so tests can exercise routes without
 binding a port; see `src/server/app.test.ts`.
+
+## 3D meshes
+
+[POST /api/native/mesh](mesh.md) accepts JSON with model, Base64 image, pipeline and output_format. It streams a file on success. A concurrent dashboard test returns 409.

@@ -3,10 +3,45 @@ import test from "node:test";
 import request from "supertest";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { createApp } from "./app.js";
+import express from "express";
+import { createApp, dashboardEntry } from "./app.js";
+import { nativeRoutes } from "./native/index.js";
+import type { RequestHandler } from "express";
+
+const authenticated: RequestHandler = (_req, _res, next) => next();
+
+test("dashboard version follows the entry script under both published paths", () => {
+  for (const prefix of ["/", "/admin/"]) {
+    assert.equal(dashboardEntry(`<script type="module" crossorigin src="${prefix}assets/index-h_3-a.js"></script>`),
+      "index-h_3-a.js");
+  }
+  assert.equal(dashboardEntry('<script type="module" src="/main.tsx"></script>'), undefined);
+});
+
+test("only successful status responses carry the dashboard version", async () => {
+  const upstream = createServer((_request, response) => {
+    response.writeHead(code, { "Content-Type": "application/json", Connection: "close" });
+    response.end(JSON.stringify({ models: ["triposr-onnx"] }));
+  }).listen(0, "127.0.0.1");
+  let code = 200;
+  try {
+    await once(upstream, "listening");
+    const address = upstream.address();
+    assert(address && typeof address !== "string");
+    const bridge = { url: new URL(`http://127.0.0.1:${address.port}`), token: "m".repeat(43) };
+    const app = request(express().use(nativeRoutes(bridge, authenticated, "index-next.js")));
+    const payload = { models: ["triposr-onnx"] };
+    await app.get("/status").expect(200, { ...payload, dashboardEntry: "index-next.js" });
+    await app.get("/models").expect(200, payload);
+    code = 503;
+    await app.get("/status").expect(503, payload);
+  } finally {
+    upstream.close();
+  }
+});
 
 test("GET /health returns dashboard health", async () => {
-  const response = await request(createApp()).get("/health").expect(200);
+  const response = await request(createApp(authenticated)).get("/health").expect(200);
 
   assert.deepEqual(response.body, {
     status: "ok",
@@ -15,7 +50,7 @@ test("GET /health returns dashboard health", async () => {
 });
 
 test("GET /api/health returns dashboard health", async () => {
-  const response = await request(createApp()).get("/api/health").expect(200);
+  const response = await request(createApp(authenticated)).get("/api/health").expect(200);
 
   assert.deepEqual(response.body, {
     status: "ok",
@@ -24,7 +59,7 @@ test("GET /api/health returns dashboard health", async () => {
 });
 
 test("native control rejects foreign origins, spoofed hosts and non-JSON requests", async () => {
-  const app = request(createApp());
+  const app = request(createApp(authenticated));
   const endpoint = "/api/native/restart";
   await app.post(endpoint).send({}).expect(403);
   await app.post(endpoint).set("Origin", "https://unrelated.test").send({}).expect(403);
@@ -33,7 +68,7 @@ test("native control rejects foreign origins, spoofed hosts and non-JSON request
 });
 
 test("missing native bridge leaves dashboard health available", async () => {
-  const app = request(createApp());
+  const app = request(createApp(authenticated));
   const status = await app.get("/api/native/status").expect(503);
   assert.equal(status.body.error, "bridge_unconfigured");
   await app.get("/api/health").expect(200);
@@ -51,7 +86,7 @@ test("same-origin actions use only the configured, authenticated bridge routes",
     const address = upstream.address();
     assert(address && typeof address !== "string");
     const bridge = { url: new URL(`http://127.0.0.1:${address.port}`), token };
-    const app = request(createApp(bridge));
+    const app = request(createApp(authenticated, bridge));
     const result = await app.post("/api/native/restart")
       .set("Host", "localhost").set("Origin", "http://localhost")
       .set("Authorization", "Bearer ignored").send({}).expect(202);
@@ -88,7 +123,7 @@ test("video content streams the authenticated byte range from the bridge", async
     await once(upstream, "listening");
     const address = upstream.address();
     assert(address && typeof address !== "string");
-    const app = request(createApp({ url: new URL(`http://127.0.0.1:${address.port}`), token }));
+    const app = request(createApp(authenticated, { url: new URL(`http://127.0.0.1:${address.port}`), token }));
     const job = "/api/native/videos/video_01";
     await app.get(job).expect(200, { id: "video_01", status: "completed" });
     await app.get(`${job}/content`).set("Origin", "http://other.test").expect(403);

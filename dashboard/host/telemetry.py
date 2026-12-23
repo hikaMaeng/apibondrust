@@ -1,6 +1,7 @@
 """Poll the gateway and keep model statistics on the dashboard host."""
 
 import json
+import re
 import logging
 import sqlite3
 from bisect import bisect_left
@@ -125,6 +126,11 @@ class Telemetry:
                     slot INTEGER, model TEXT, backend TEXT, payload TEXT,
                     PRIMARY KEY (slot, model, backend)
                 );
+                CREATE TABLE IF NOT EXISTS token_days (
+                    slot INTEGER, token_id TEXT, requests INTEGER, successes INTEGER,
+                    input_tokens INTEGER, output_tokens INTEGER, input_samples INTEGER, output_samples INTEGER,
+                    PRIMARY KEY (slot, token_id)
+                );
                 CREATE TABLE IF NOT EXISTS days (
                     slot INTEGER, model TEXT, requests INTEGER, successes INTEGER,
                     failures INTEGER, tokens INTEGER, token_samples INTEGER,
@@ -158,20 +164,41 @@ class Telemetry:
         current = now // MINUTE
         minutes = defaultdict(Totals)
         days = defaultdict(Totals)
+        usage = defaultdict(lambda: [0] * 6)
         for record in records:
             if not isinstance(record, dict) or not all(nonnegative(record.get(key)) for key in ("completed_at_ms", "duration_ms", "status")):
                 continue
             model, backend, outcome = record.get("model"), record.get("backend"), record.get("outcome")
-            if not isinstance(model, str) or not model or outcome not in ("complete", "failed", "cancelled"):
+            if not isinstance(model, str) or outcome not in ("complete", "failed", "cancelled"):
                 continue
             slot = record["completed_at_ms"] // MINUTE
             if not current - 30 * DAY < slot <= current:
+                continue
+            token_id = record.get("token_id")
+            if isinstance(token_id, str) and re.fullmatch("[0-9a-f]{16}", token_id):
+                counts = usage[slot // DAY, token_id]
+                counts[0] += 1
+                if outcome == "complete" and 200 <= record["status"] < 300:
+                    counts[1] += 1
+                    for index, key in enumerate(("input_tokens", "output_tokens")):
+                        if nonnegative(record.get(key)):
+                            counts[2 + index] += record[key]
+                            counts[4 + index] += 1
+            if not model:
                 continue
             if slot >= current - DAY + 1:
                 minutes[slot, model, backend if isinstance(backend, str) else ""].add(record)
             days[slot // DAY, model].add(record)
 
         with closing(self.connect()) as db, db:
+            db.executemany("""
+                INSERT INTO token_days VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (slot, token_id) DO UPDATE SET
+                    requests=requests+excluded.requests, successes=successes+excluded.successes,
+                    input_tokens=input_tokens+excluded.input_tokens, output_tokens=output_tokens+excluded.output_tokens,
+                    input_samples=input_samples+excluded.input_samples, output_samples=output_samples+excluded.output_samples
+            """, ((*key, *counts) for key, counts in usage.items()))
+            db.execute("DELETE FROM token_days WHERE slot < ?", (current // DAY - 29,))
             for key, totals in minutes.items():
                 previous = db.execute("SELECT payload FROM minutes WHERE slot=? AND model=? AND backend=?", key).fetchone()
                 if previous:
@@ -186,6 +213,20 @@ class Telemetry:
             """, ((*key, v.requests, v.successes, v.failures, v.tokens, v.token_samples) for key, v in days.items()))
             db.execute("DELETE FROM minutes WHERE slot < ?", (current - DAY + 1,))
             db.execute("DELETE FROM days WHERE slot < ?", (current // DAY - 29,))
+
+    def token_usage(self, now):
+        today = now // MINUTE // DAY
+        with closing(self.connect()) as db:
+            rows = db.execute("""
+                SELECT token_id, SUM(requests), SUM(successes), SUM(input_tokens), SUM(output_tokens),
+                       SUM(input_samples), SUM(output_samples)
+                FROM token_days WHERE slot BETWEEN ? AND ? GROUP BY token_id ORDER BY SUM(requests) DESC
+            """, (today - 29, today))
+            return {"available": self.available, "lastPoll": self.last_poll,
+                    "tokens": [{"id": key, "requests": count, "successes": ok,
+                                "input": inputs if seen_in else None, "output": outputs if seen_out else None,
+                                "inputSamples": seen_in, "outputSamples": seen_out}
+                               for key, count, ok, inputs, outputs, seen_in, seen_out in rows]}
 
     def snapshot(self, now):
         current = now // MINUTE

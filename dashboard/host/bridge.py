@@ -12,6 +12,7 @@ from threading import Lock, Thread
 from time import time
 from uuid import uuid4
 
+from mesh_checks import MAX_IMAGE, serve_mesh
 from media_checks import VIDEO_ROUTE, serve_video
 from runtime import Runtime
 from service_checks import MAX_AUDIO_BASE64, TESTS, prepare_test
@@ -176,11 +177,12 @@ def handler(bridge):
                 self.reply(200, public_profiles(bridge.settings.path))
             elif self.path == "/status":
                 self.reply(200, bridge.status())
-            elif self.path == "/telemetry":
+            elif self.path in ("/telemetry", "/token-usage"):
                 try:
                     if bridge.telemetry is None:
                         raise ValueError("telemetry unconfigured")
-                    self.reply(200, bridge.telemetry.snapshot(int(time() * 1000)))
+                    read = bridge.telemetry.token_usage if self.path == "/token-usage" else bridge.telemetry.snapshot
+                    self.reply(200, read(int(time() * 1000)))
                 except (ValueError, sqlite3.Error):
                     self.reply(503, {"error": "telemetry_unavailable"})
             elif self.path == "/models":
@@ -200,12 +202,14 @@ def handler(bridge):
             if not self.authenticated():
                 return
             edits = ("/settings-read", "/settings-save", "/tools-read", "/tools-save")
-            if self.path not in ("/restart", "/test", "/tokens", *edits):
+            if self.path not in ("/restart", "/test", "/mesh", "/tokens", *edits):
                 self.reply(404, {"error": "not_found"})
                 return
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 limit = MAX_AUDIO_BASE64 + 8192 if self.path == "/test" else 2 * 1024 * 1024 if self.path in (*edits, "/tokens") else 8192
+                if self.path == "/mesh":
+                    limit = 4 * ((MAX_IMAGE + 2) // 3) + 8192
                 if not 0 < length <= limit or self.headers.get_content_type() != "application/json":
                     raise ValueError("invalid request body")
                 body = json.loads(self.rfile.read(length))
@@ -214,7 +218,9 @@ def handler(bridge):
             except (OSError, ValueError):
                 self.reply(400, {"error": "invalid_request"})
                 return
-            if self.path in edits:
+            if self.path == "/mesh":
+                serve_mesh(self, bridge, body)
+            elif self.path in edits:
                 self.reply(*bridge.edit(self.path, body))
             elif self.path == "/tokens":
                 self.tokens(body)

@@ -1,0 +1,7 @@
+.sign-in { display: grid; place-items: center; min-block-size: 100dvh; padding: 20px; }
+.sign-in > div { inline-size: min(100%, 360px); margin-block-end: 6vh; }
+.sign-in .brand { justify-content: center; margin-block-end: 14px; }
+.sign-in form { display: grid; gap: 18px; padding: 24px; }
+.sign-in h1 { font-size: 21px; }
+.sign-in input, .sign-in button { min-block-size: 38px; }
+.sign-out { margin-inline-start: auto; }

@@ -2,6 +2,8 @@ export enum RSC {
   OPS_OVERVIEW_TITLE_TEXT = "ops.overview.title.text",
   OPS_OVERVIEW_SUBTITLE_TEXT = "ops.overview.subtitle.text",
   OPS_OVERVIEW_REFRESH_BUTTON = "ops.overview.refresh.button",
+  OPS_OVERVIEW_UPDATE_MESSAGE = "ops.overview.update.message",
+  OPS_OVERVIEW_RELOAD_BUTTON = "ops.overview.reload.button",
   OPS_OVERVIEW_UPDATED_TEXT = "ops.overview.updated.text",
   OPS_SYSTEM_TITLE_TEXT = "ops.system.title.text",
   OPS_SYSTEM_HOST_TEXT = "ops.system.host.text",

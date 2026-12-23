@@ -3,6 +3,8 @@
 import json
 from hashlib import sha256
 
+from mesh_checks import MESH_OPTIONS
+
 
 def verified_config(path, expected):
     if not isinstance(expected, str):
@@ -66,6 +68,9 @@ def model_routes(status, snapshot):
                 row = backends.get(binding["backend"], {})
                 available = row.get("available")
                 bindings.append({**binding, "available": available if type(available) is bool else None})
-        models.append({"id": alias, "apis": spec["apis"] if spec else [], "bindings": bindings})
+        apis = spec["apis"] if spec else []
+        if alias in MESH_OPTIONS and "openai" in apis:
+            apis = ["mesh"]
+        models.append({"id": alias, "apis": apis, "bindings": bindings})
     state = "verified" if specs is not None and all(model["bindings"] is not None for model in models) else "unverified"
     return {"state": state, "models": models, **({"features": features} if features else {})}

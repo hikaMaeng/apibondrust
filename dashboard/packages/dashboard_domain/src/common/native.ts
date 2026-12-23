@@ -34,6 +34,7 @@ export type ModelRoutes = {
 };
 
 export type NativeStatus = {
+  dashboardEntry?: string;
   components: Component[] | null;
   gateway: Probe & { observed: number | null };
   requests: { active: number; queued: number } | null;
@@ -43,12 +44,15 @@ export type NativeStatus = {
 
 type ModelTest = "responses" | "messages" | "embeddings" | "systemone" | "decisions" | "speech" | "transcriptions" | "images" | "videos";
 type ServiceTest = ModelTest | "voices";
+export const maxMeshImageBytes = 10 * 1024 * 1024;
+export type MeshOptions = { sizes: string[]; defaultSize: string };
 export const maxTestAudioBytes = 25_000_000;
 
 export type Models = Probe & {
   ids: string[];
   chatIds: string[];
-  apiIds?: Partial<Record<ModelTest, string[]>>;
+  meshOptions?: Record<string, MeshOptions>;
+  apiIds?: Partial<Record<ModelTest | "mesh", string[]>>;
 };
 export type Voices = Probe & { voices: { id: string; name: string | null }[] };
 export type GeneratedImage = { mime: "image/png" | "image/jpeg" | "image/webp"; base64: string };

@@ -1,0 +1,4 @@
+.token-usage { overflow-x: auto; }
+.token-usage table { width: 100%; font-size: var(--text-control); font-variant-numeric: tabular-nums; }
+.token-usage :is(th, td) { padding: 8px; white-space: nowrap; text-align: end; border-block-end: 1px solid var(--separator); }
+.token-usage th:first-child { text-align: start; }

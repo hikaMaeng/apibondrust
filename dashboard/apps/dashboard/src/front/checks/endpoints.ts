@@ -12,8 +12,9 @@ export const endpoints = {
   voices: ["GET /v1/audio/voices", RSC.CHECKS_API_VOICES_TEXT],
   transcriptions: ["POST /v1/audio/transcriptions", RSC.CHECKS_API_TRANSCRIPTIONS_TEXT],
   images: ["POST /v1/images/generations", RSC.CHECKS_API_IMAGES_TEXT],
+  mesh: ["POST /v1/images/edits", RSC.CHECKS_API_MESH_TEXT],
   videos: ["POST /v1/videos", RSC.CHECKS_API_VIDEOS_TEXT]
-} as const satisfies Record<Exclude<TestKind, "connectivity">, readonly [string, RSC]>;
+} as const satisfies Record<Exclude<TestKind, "connectivity"> | "mesh", readonly [string, RSC]>;
 
 export type Endpoint = keyof typeof endpoints;
 export const endpointIds = Object.keys(endpoints) as Endpoint[];

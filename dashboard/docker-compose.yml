@@ -18,11 +18,13 @@ services:
         required: false
     ports:
       - "127.0.0.1:${DASHBOARD_HOST_PORT:-18182}:18080"
+    volumes:
+      - dashboard_login:/app/data
     networks:
       - dashboard_internal
 
-# Add a named volume here when a service actually persists data, and mount it
-# in that service. The scaffold persists nothing, so it declares none.
+volumes:
+  dashboard_login:
 
 networks:
   # Project-scoped: no other compose project joins this network. Publishing a

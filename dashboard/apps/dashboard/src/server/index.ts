@@ -1,8 +1,11 @@
 import { createApp } from "./app.js";
 import { readEnv } from "./env.js";
 
+import { openLogin } from "./login/index.js";
+
 const env = readEnv();
-const app = createApp(env.bridge);
+const login = await openLogin("data");
+const app = createApp(login.router, env.bridge);
 
 const server = app.listen(env.port, () => {
   console.log(`dashboard listening on ${env.port}`);
@@ -13,6 +16,6 @@ const server = app.listen(env.port, () => {
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, () => {
     console.log(`dashboard received ${signal}, closing`);
-    server.close(() => process.exit(0));
+    server.close(() => { login.close(); process.exit(0); });
   });
 }

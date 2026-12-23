@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { TokenUsage } from "./usage";
 import { tokenModel } from "dashboard_domain/front";
 import { Button } from "../../components/ui/button";
 import { t } from "../../i18n";
@@ -32,11 +33,8 @@ function TokenList() {
     <section className="settings-card token-controls" aria-labelledby="token-server">
       <div>
         <h2 id="token-server">{t[RSC.EDIT_TOKENS_SERVER_TEXT]}</h2>
-        <label className="checkbox">
-          <input type="checkbox" id="token-auth" checked={settings.enabled} disabled={busy}
-            onChange={event => void tokenModel.setEnabled(event.currentTarget.checked)} />
-          <span>{t[RSC.EDIT_TOKENS_ENABLE_LABEL]}</span>
-        </label>
+        <p>{t[settings.enabled ? RSC.EDIT_TOKENS_ENABLED_STATUS : RSC.EDIT_TOKENS_OPEN_STATUS]}</p>
+        <p>{t[RSC.EDIT_TOKENS_LAN_MESSAGE]}</p>
       </div>
       <Button type="button" disabled={busy} onClick={() => void tokenModel.issue()}>{t[RSC.EDIT_TOKENS_ISSUE_BUTTON]}</Button>
     </section>
@@ -52,6 +50,7 @@ function TokenList() {
         </li>)}
       </ul>}
     </section>
+    <TokenUsage />
   </>;
 }
 

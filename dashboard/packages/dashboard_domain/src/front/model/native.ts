@@ -9,6 +9,9 @@ export async function request<T>(action: string, body?: unknown): Promise<T> {
     body: JSON.stringify(body)
   });
   const result = await response.json();
+  if (response.status === 401 && result.error === "login_required" && typeof window !== "undefined") {
+    window.location.reload();
+  }
   if (!response.ok) throw new ApiError(result.error);
   return result as T;
 }

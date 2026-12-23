@@ -1,11 +1,12 @@
 import express from "express";
-import { maxTestAudioBytes } from "dashboard_domain/common";
+import { maxTestAudioBytes, maxMeshImageBytes } from "dashboard_domain/common";
 import type { ServerEnv } from "../env.js";
+import { mountMeshRoute } from "./mesh/index.js";
 import { mountVideoRoutes } from "./videos/index.js";
 
 const timeout = { status: 12_000, models: 10_000, restart: 10_000, test: 65_000 };
 
-export function nativeRoutes(bridge: ServerEnv["bridge"]) {
+export function nativeRoutes(bridge: ServerEnv["bridge"], login: express.RequestHandler, dashboardEntry?: string) {
   const router = express.Router();
   router.use((request, response, next) => {
     response.set("Cache-Control", "no-store");
@@ -21,21 +22,24 @@ export function nativeRoutes(bridge: ServerEnv["bridge"]) {
     }
     next();
   });
+  router.use(login);
   const editors = ["settings-read", "settings-save", "tools-read", "tools-save"] as const;
   const editorRoutes = new Set<string>([...editors, "tokens"]);
   const defaultBody = express.json({ limit: "8kb" });
   const editorBody = express.json({ limit: "2mb" });
+  const meshBody = express.json({ limit: 4 * Math.ceil(maxMeshImageBytes / 3) + 8192 });
   const testBody = express.json({ limit: 4 * Math.ceil(maxTestAudioBytes / 3) + 8192 });
   router.use((request, response, next) => {
-    const parser = request.path === "/test" ? testBody
+    const parser = request.path === "/mesh" ? meshBody : request.path === "/test" ? testBody
       : editorRoutes.has(request.path.slice(1)) ? editorBody : defaultBody;
     parser(request, response, next);
   });
 
+  mountMeshRoute(router, bridge);
   mountVideoRoutes(router, bridge);
 
   const routes = [
-    { method: "get", endpoints: ["status", "models", "voices", "classifiers", "tools", "settings-job", "tokens", "telemetry"] },
+    { method: "get", endpoints: ["status", "models", "voices", "classifiers", "tools", "settings-job", "tokens", "telemetry", "token-usage"] },
     { method: "post", endpoints: ["restart", "test", "tokens", ...editors] }
   ] as const;
   for (const { method, endpoints } of routes) for (const endpoint of endpoints) {
@@ -59,7 +63,11 @@ export function nativeRoutes(bridge: ServerEnv["bridge"]) {
           response.status(503).json({ error: "bridge_auth" });
           return;
         }
-        response.status(upstream.status).json(await upstream.json());
+        const payload = await upstream.json();
+        if (endpoint === "status" && upstream.ok && dashboardEntry && payload && typeof payload === "object") {
+          Object.assign(payload, { dashboardEntry });
+        }
+        response.status(upstream.status).json(payload);
       } catch {
         response.status(503).json({ error: "bridge_unreachable" });
       }

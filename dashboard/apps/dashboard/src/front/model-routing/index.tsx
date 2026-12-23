@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { KeyboardEvent } from "react";
 import type { ModelRoutes } from "dashboard_domain/common";
 import { t } from "../i18n";
@@ -12,6 +12,7 @@ const categories = [
   { id: "tts", label: RSC.ROUTES_TAB_TTS_TEXT, apis: ["speech"] },
   { id: "asr", label: RSC.ROUTES_TAB_ASR_TEXT, apis: ["transcriptions"] },
   { id: "image", label: RSC.ROUTES_TAB_IMAGE_TEXT, apis: ["images"] },
+  { id: "mesh", label: RSC.ROUTES_TAB_MESH_TEXT, apis: ["mesh"] },
   { id: "video", label: RSC.ROUTES_TAB_VIDEO_TEXT, apis: ["videos"] },
 ] as const;
 
@@ -22,9 +23,23 @@ function matches(model: Model, category: Category) {
   return category.apis.some(api => model.apis.includes(api));
 }
 
+function currentCategory() {
+  return categories.find(category => location.hash === `#overview/${category.id}`)?.id ?? "llm";
+}
+
 export function ModelRouting({ routes, pending }: { routes?: ModelRoutes; pending: boolean }) {
   const baseId = useId();
-  const [active, setActive] = useState<Category["id"]>("llm");
+  const [active, setActive] = useState(currentCategory);
+  useEffect(() => {
+    const sync = () => setActive(currentCategory());
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+
+  function selectTab(id: Category["id"]) {
+    history.replaceState(history.state, "", id === "llm" ? "#overview" : `#overview/${id}`);
+    setActive(id);
+  }
   const models = routes?.models ?? [];
   const unclassified = models.filter(model => !categories.some(category => matches(model, category)));
   const message = pending && !routes ? RSC.ROUTES_STATE_LOADING_STATUS
@@ -42,7 +57,7 @@ export function ModelRouting({ routes, pending }: { routes?: ModelRoutes; pendin
     if (target === undefined) return;
     event.preventDefault();
     const next = categories[target].id;
-    setActive(next);
+    selectTab(next);
     event.currentTarget.ownerDocument.getElementById(`${baseId}-tab-${next}`)?.focus();
   }
 
@@ -52,7 +67,7 @@ export function ModelRouting({ routes, pending }: { routes?: ModelRoutes; pendin
       <div className="model-tabs" role="tablist" aria-labelledby={`${baseId}-title`}>
         {categories.map(({ id, label }, index) => <button key={id} type="button" role="tab" id={`${baseId}-tab-${id}`}
           aria-selected={active === id} aria-controls={`${baseId}-panel-${id}`} tabIndex={active === id ? 0 : -1}
-          onClick={() => setActive(id)} onKeyDown={event => moveTab(event, index)}>{t[label]}</button>)}
+          onClick={() => selectTab(id)} onKeyDown={event => moveTab(event, index)}>{t[label]}</button>)}
       </div>
       {message && <p className="notice" role="status">{t[message]}</p>}
       {unclassified.length > 0 && <p className="notice" role="status">{t[RSC.ROUTES_STATE_UNCLASSIFIED_MESSAGE]}{" "}
@@ -72,6 +87,7 @@ export function ModelRouting({ routes, pending }: { routes?: ModelRoutes; pendin
               </span> : <span className="pill quiet">{t[RSC.ROUTES_FEATURE_UNSET_STATUS]}</span>}
             </section>
           </div>}
+          {active === "mesh" && models.some(model => matches(model, category)) && <a className="mesh-test-link" href="#checks/mesh">{t[RSC.ROUTES_MESH_TEST_BUTTON]}</a>}
           {active === "classifier" && <ClassifierCatalog loadedOnly />}
           <ModelCards models={models.filter(model => matches(model, category))}
             showEmpty={!message && active !== "classifier"} />

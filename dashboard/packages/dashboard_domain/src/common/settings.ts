@@ -1,5 +1,5 @@
 export type Binding = { backend: string; model: string; priority?: number; capabilities?: string[] };
-export type ModelSettings = { backends: Binding[]; allow_raw?: boolean };
+export type ModelSettings = { backends: Binding[]; allow_raw?: boolean; priority_first?: boolean };
 
 export const backendApis = ["openai", "anthropic", "responses", "embeddings", "speech", "transcriptions", "images", "videos"] as const;
 export type BackendAuthScheme = "none" | "auto" | "bearer" | "x_api_key" | "x-api-key";

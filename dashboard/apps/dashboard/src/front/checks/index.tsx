@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { FlaskConical, Play } from "lucide-react";
-import { ApiError, nativeApi } from "dashboard_domain/front";
+import { ApiError, nativeApi, meshModel } from "dashboard_domain/front";
 import { maxTestAudioBytes } from "dashboard_domain/common";
 import type { Models, Probe, TestKind, TestRequest, TestResult } from "dashboard_domain/common";
 import { Button } from "../components/ui/button";
@@ -8,6 +8,7 @@ import { t } from "../i18n";
 import { endpointIds, endpoints } from "./endpoints";
 import type { Endpoint } from "./endpoints";
 import { ImageResult, VideoResult } from "./media";
+import { MeshFields, MeshResult } from "./mesh";
 import { RSC } from "./resource";
 
 const healthEndpoint = "/healthz";
@@ -31,7 +32,7 @@ function readAudio(file: File): Promise<string> {
 
 export function Checks() {
   const [models, setModels] = useState<Models>();
-  const [endpoint, setEndpoint] = useState<Endpoint>("chat");
+  const [endpoint, setEndpoint] = useState<Endpoint>(() => location.hash === "#checks/mesh" ? "mesh" : "chat");
   const [selected, setSelected] = useState("");
   const [prompt, setPrompt] = useState("");
   const [stream, setStream] = useState(true);
@@ -42,15 +43,23 @@ export function Checks() {
   const [pending, setPending] = useState<TestKind>();
   const [result, setResult] = useState<TestResult>();
   const [fault, setFault] = useState<string>();
+  useSyncExternalStore(meshModel.subscribe, meshModel.version);
+  const mesh = meshModel.read();
+  const locked = Boolean(pending) || mesh.pending;
   const modelIds = endpoint === "voices" ? [] : endpoint === "chat"
     ? models?.chatIds ?? [] : models?.apiIds?.[endpoint] ?? [];
-  const model = modelIds.includes(selected) ? selected : modelIds[0] ?? "";
+  const preferred = selected || (endpoint === "mesh" ? mesh.active : "");
+  const model = modelIds.includes(preferred) ? preferred : modelIds[0] ?? "";
+  const options = endpoint === "mesh" ? models?.meshOptions?.[model] : undefined;
+  useEffect(() => {
+    if (options && !mesh.pending) meshModel.activate(model, options);
+  }, [model, options, mesh.pending]);
   const isDecision = endpoint === "systemone" || endpoint === "decisions";
-  const isMedia = endpoint === "images" || endpoint === "videos";
-  const hasText = endpoint !== "voices" && endpoint !== "transcriptions";
+  const isMedia = endpoint === "mesh" || endpoint === "images" || endpoint === "videos";
+  const hasText = endpoint !== "mesh" && endpoint !== "voices" && endpoint !== "transcriptions";
   const fileValid = Boolean(file && file.size > 0 && file.size <= maxTestAudioBytes);
-  const canRun = !pending && (endpoint === "voices" || model && (
-    endpoint === "transcriptions" ? fileValid : prompt.trim() &&
+  const canRun = !locked && (endpoint === "voices" || model && (
+    endpoint === "mesh" ? Boolean(mesh.file && options && mesh.active === model) : endpoint === "transcriptions" ? fileValid : prompt.trim() &&
       (!isDecision || question.trim()) && (endpoint !== "speech" || voice.trim())
   ));
 
@@ -88,6 +97,7 @@ export function Checks() {
   function request(): TestRequest | Promise<TestRequest> {
     const input = prompt.trim();
     switch (endpoint) {
+      case "mesh": throw new Error("Mesh tests use a binary response");
       case "voices": return { kind: endpoint };
       case "chat": return { kind: endpoint, model, prompt: input, stream };
       case "systemone":
@@ -114,7 +124,7 @@ export function Checks() {
       <section className="connectivity" aria-labelledby="connectivity-title">
         <div><h2 id="connectivity-title">{t[RSC.CHECKS_LINK_TITLE_TEXT]}</h2>
           <p><code>{healthEndpoint}</code> <code>{modelsEndpoint}</code></p></div>
-        <Button variant="outline" disabled={Boolean(pending)} onClick={() => void run("connectivity", () => ({ kind: "connectivity" }))}>
+        <Button variant="outline" disabled={locked} onClick={() => void run("connectivity", () => ({ kind: "connectivity" }))}>
           <FlaskConical size={15} aria-hidden="true" />{t[RSC.CHECKS_LINK_RUN_BUTTON]}
         </Button>
       </section>
@@ -122,12 +132,18 @@ export function Checks() {
       <div className="test-grid">
         <form className="test-form" aria-labelledby="inference-title" onSubmit={event => {
           event.preventDefault();
-          if (canRun) void run(endpoint, request);
+          if (!canRun) return;
+          if (endpoint === "mesh") {
+            setResult(undefined);
+            setFault(undefined);
+            void meshModel.run(model);
+          } else void run(endpoint, request);
         }}>
           <h2 id="inference-title">{t[RSC.CHECKS_API_TITLE_TEXT]}</h2>
           <label htmlFor="test-api">{t[RSC.CHECKS_API_ENDPOINT_LABEL]}</label>
-          <select id="test-api" value={endpoint} aria-describedby="test-path" disabled={Boolean(pending)} onChange={event => {
+          <select id="test-api" value={endpoint} aria-describedby="test-path" disabled={locked} onChange={event => {
             setEndpoint(event.target.value as Endpoint);
+            history.replaceState(null, "", event.target.value === "mesh" ? "#checks/mesh" : "#checks");
             setSelected("");
             setPrompt("");
             setQuestion("");
@@ -140,27 +156,28 @@ export function Checks() {
           <code id="test-path" className="test-path">{endpoints[endpoint][0]}</code>
           {endpoint !== "voices" && <>
             <label htmlFor="model">{t[RSC.CHECKS_CHAT_MODEL_LABEL]}</label>
-            <select id="model" value={model} onChange={event => setSelected(event.target.value)} disabled={!model || Boolean(pending)}>
-              {!model && <option value="">{t[models ? RSC.CHECKS_CHAT_NO_MODELS_MESSAGE : RSC.CHECKS_CHAT_LOADING_STATUS]}</option>}
+            <select id="model" value={model} onChange={event => setSelected(event.target.value)} disabled={!model || locked}>
+              {!model && <option value="">{t[!models ? RSC.CHECKS_CHAT_LOADING_STATUS : endpoint === "mesh" ? RSC.CHECKS_MESH_MISSING_MESSAGE : RSC.CHECKS_CHAT_NO_MODELS_MESSAGE]}</option>}
               {modelIds.map(id => <option value={id} key={id}>{id}</option>)}
             </select>
           </>}
+          {endpoint === "mesh" && <MeshFields disabled={locked} />}
           {hasText && <>
             <label htmlFor="prompt">{t[endpoint === "chat" || isMedia
               ? RSC.CHECKS_CHAT_PROMPT_LABEL : RSC.CHECKS_API_INPUT_LABEL]}</label>
             <textarea id="prompt" value={prompt} onChange={event => setPrompt(event.target.value)}
-              maxLength={1200} rows={4} disabled={Boolean(pending)} required />
+              maxLength={1200} rows={4} disabled={locked} required />
           </>}
           {isDecision && <>
             <label htmlFor="test-question">{t[RSC.CHECKS_API_QUESTION_LABEL]}</label>
             <input id="test-question" value={question} onChange={event => setQuestion(event.target.value)}
-              maxLength={500} disabled={Boolean(pending)} required />
+              maxLength={500} disabled={locked} required />
           </>}
           {endpoint === "speech" && <>
             <label htmlFor="test-voice">{t[RSC.CHECKS_API_VOICE_LABEL]}</label>
             <input id="test-voice" value={voice} list="test-voices" aria-describedby="test-voice-hint"
               onChange={event => setVoice(event.target.value)}
-              maxLength={200} disabled={Boolean(pending)} required />
+              maxLength={200} disabled={locked} required />
             <datalist id="test-voices">
               {voices?.voices.map(item => <option value={item.id} label={item.name ?? item.id} key={item.id} />)}
             </datalist>
@@ -170,13 +187,13 @@ export function Checks() {
             <label htmlFor="test-file">{t[RSC.CHECKS_API_FILE_LABEL]}</label>
             <input id="test-file" type="file" accept="audio/*,video/mp4,video/webm,.m4a,.opus,.ogg,.webm"
               aria-describedby="test-file-limit" aria-invalid={Boolean(file && !fileValid)}
-              disabled={Boolean(pending)} required onChange={event => setFile(event.target.files?.[0])} />
+              disabled={locked} required onChange={event => setFile(event.target.files?.[0])} />
             <p id="test-file-limit" role={file && !fileValid ? "alert" : undefined} className="test-path">
               {t[RSC.CHECKS_API_FILE_MESSAGE]}
             </p>
           </>}
           {endpoint === "chat" && <label className="checkbox">
-            <input type="checkbox" checked={stream} disabled={Boolean(pending)} onChange={event => setStream(event.target.checked)} />
+            <input type="checkbox" checked={stream} disabled={locked} onChange={event => setStream(event.target.checked)} />
             {t[RSC.CHECKS_CHAT_STREAM_LABEL]}
           </label>}
           <div className="actions"><Button disabled={!canRun}>
@@ -193,7 +210,8 @@ export function Checks() {
             {fault && <p className="notice-error">
               {t[fault === "busy" ? RSC.CHECKS_RESULT_BUSY_ALERT : fault === "unknown_model"
                 ? RSC.CHECKS_CHAT_NO_MODELS_MESSAGE : RSC.CHECKS_RESULT_ERROR_ALERT]}</p>}
-            {!pending && !fault && !result && <p>{t[RSC.CHECKS_RESULT_EMPTY_MESSAGE]}</p>}
+            {endpoint === "mesh" && !pending && !fault && !result && <MeshResult />}
+            {endpoint !== "mesh" && !pending && !fault && !result && <p>{t[RSC.CHECKS_RESULT_EMPTY_MESSAGE]}</p>}
             {result?.kind === "connectivity" && <>
               <ProbeLine label={healthEndpoint} probe={result.health} />
               <ProbeLine label={modelsEndpoint} probe={result.models} />

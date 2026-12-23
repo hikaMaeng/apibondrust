@@ -13,6 +13,7 @@ ENV PORT=18080
 
 # The base image ships an unprivileged `node` user. Use it: nothing here needs
 # root, and a compromised process should not own the filesystem.
+RUN mkdir -p /app/data && chown node:node /app/data
 USER node
 
 EXPOSE 18080

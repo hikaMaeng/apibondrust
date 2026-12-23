@@ -1,4 +1,6 @@
 export enum RSC {
+  ROUTES_MESH_TEST_BUTTON = "routes.mesh.test.button",
+  ROUTES_TAB_MESH_TEXT = "routes.tab.mesh.text",
   ROUTES_FEATURE_AUTO_TEXT = "routes.feature.auto.text",
   ROUTES_FEATURE_UNSET_STATUS = "routes.feature.unset.status",
   ROUTES_SECTION_TITLE_TEXT = "routes.section.title.text",

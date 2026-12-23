@@ -47,3 +47,22 @@ class TelemetryTests(unittest.TestCase):
             telemetry.ingest([], now + 31 * DAY * MINUTE)
             with closing(telemetry.connect()) as conn:
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM days").fetchone()[0], 0)
+
+    def test_token_usage_is_separate_from_model_totals_and_survives_reopen(self):
+        with TemporaryDirectory() as folder:
+            db = Path(folder) / "statistics.sqlite3"
+            telemetry = Telemetry(Mock(), db)
+            telemetry.stop.set()
+            telemetry.start()
+            now = 100 * DAY * MINUTE
+            sample = dict(token_id="a" * 16, model="test", status=200, outcome="complete",
+                          completed_at_ms=now, duration_ms=10, input_tokens=3, output_tokens=5)
+            telemetry.ingest([sample, dict(sample, token_id="b" * 16, output_tokens=None),
+                              dict(sample, token_id=None), dict(sample, token_id="bond_secret")], now)
+            telemetry.ingest([dict(sample, status=403, model="")], now)
+            first, second = Telemetry(Mock(), db).token_usage(now)["tokens"]
+            self.assertEqual((first["requests"], first["successes"], first["input"], first["output"]), (2, 1, 3, 5))
+            self.assertEqual(second["output"], None)
+            self.assertEqual(len(telemetry.snapshot(now)["models"]), 1)
+            telemetry.ingest([], now + 30 * DAY * MINUTE)
+            self.assertEqual(telemetry.token_usage(now)["tokens"], [])

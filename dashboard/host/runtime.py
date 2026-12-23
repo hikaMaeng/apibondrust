@@ -8,6 +8,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from classifier_inventory import inventory
+from mesh_checks import MESH_OPTIONS
 from model_routes import model_routes, model_specs, verified_config
 from service_checks import ANTHROPIC_HEADERS, run_check
 from settings import Settings
@@ -213,8 +214,11 @@ class Runtime:
         decisions = [decision] if isinstance(decision, str) and decision else []
         model_apis = {"responses": "responses", "messages": "anthropic", "embeddings": "embeddings",
                       "speech": "speech", "transcriptions": "transcriptions", "images": "images", "videos": "videos"}
-        return {**probe, "ids": sorted(ids), "chatIds": sorted(by_api.get("openai", [])),
+        chat = by_api.get("openai", set())
+        return {**probe, "ids": sorted(ids), "chatIds": sorted(chat - MESH_OPTIONS.keys()),
+                "meshOptions": {k: v for k, v in MESH_OPTIONS.items() if k in chat},
                 "apiIds": {**{kind: sorted(by_api.get(api, [])) for kind, api in model_apis.items()},
+                           "mesh": [alias for alias in MESH_OPTIONS if alias in chat],
                            "systemone": decisions, "decisions": decisions}}
 
     def service_check(self, port, kind, model, prepared):

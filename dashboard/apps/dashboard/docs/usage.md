@@ -3,13 +3,15 @@
 ## Deploy
 
 ```sh
-npm run deploy dashboard
+npm run deploy
 ```
 
-From the repository root. This builds locally, refreshes the stack through
-Docker Compose, and verifies the published port and health before reporting.
-It is the standard entrypoint; do not substitute a manual build plus
-`docker compose up`.
+Run from `dashboard/`. This invokes the parent repository's Helios deployment
+script to test, build, and publish the native APIBOND release. See the
+[deployment procedure](../../../../deploy/helios/README.md).
+
+For local Docker development, use `npm run deploy:docker dashboard` with an
+isolated test runtime.
 
 ## Configuration
 

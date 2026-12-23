@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { Activity, FlaskConical, Hexagon, KeyRound, LayoutGrid, Network, Plug, Route, Server } from "lucide-react";
 import { direction, language, t } from "./i18n";
+import { Session, Logout } from "./login";
 import { Overview } from "./overview";
 import { Statistics } from "./statistics";
 import { Checks } from "./checks";
@@ -27,6 +28,7 @@ const pages = {
 type Page = keyof typeof pages;
 function activePage(): Page {
   const requested = location.hash.slice(1);
+  if (requested === "checks/mesh") return "checks";
   if (requested === "settings") return "models";
   if (requested.startsWith("tokens/")) return "tokens";
   return Object.hasOwn(pages, requested) ? requested as Page : "overview";
@@ -59,6 +61,7 @@ function App() {
           <span>{t[RSC.APP_SHELL_LOCAL_TEXT]}</span>
           <span className="breadcrumb-divider" aria-hidden="true" />
           <strong>{t[label]}</strong>
+          <Logout />
         </header>
         <View />
       </main>
@@ -66,4 +69,4 @@ function App() {
   );
 }
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(<App />);
+ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(<Session><App /></Session>);

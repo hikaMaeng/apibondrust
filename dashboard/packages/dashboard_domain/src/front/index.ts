@@ -1,3 +1,4 @@
+export { meshModel, meshFormats } from "./model/mesh/index.js";
 export { ApiError, nativeApi, statusModel } from "./model/native.js";
 export { settingsModel } from "./model/settings.js";
 export { classifierModel } from "./model/classifiers.js";
