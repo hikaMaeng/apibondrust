@@ -87,7 +87,25 @@ AI API의 외부 접속 주소는 `apibond.neurondev.net`으로 통일한다. �
 
 중앙 PC의 Windows TCP 전달 규칙과 방화벽은 헬리오스 `192.168.0.31`만 허용한다. 현재 운영 APIBOND의 Modu 전용 토큰은 루프백 주소에서만 설정할 수 있어 헬리오스의 Windows TCP 전달을 사용한다. ACE Music은 확인 당시 중앙 서버가 응답하지 않았다.
 
-`Backend-Relay.ps1`과 `Surface-Link.ps1`은 Surface OCR 연결을 유지한다. `Forward-OldEndpoints.ps1`은 중앙 PC의 기존 `18180`, `18182` 클라이언트 접속을 보존한다. 이전 APIBOND 서버와 대시보드 자동 시작 작업은 비활성화했다.
+### 옛 게이트웨이 주소
+
+중앙 PC의 옛 주소 `:18180`은 Windows TCP 전달(`netsh portproxy`)로 헬리오스 `192.168.0.31:18180`에 넘긴다. LAN에서 들어오는 접속은 방화벽 규칙 `APIBond old gateway forward TCP 18180`이 `192.168.0.0/24`만 허용한다. 관리자 PowerShell에서 다음 두 명령으로 만든다.
+
+```powershell
+netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=18180 connectaddress=192.168.0.31 connectport=18180
+```
+
+```powershell
+New-NetFirewallRule -DisplayName 'APIBond old gateway forward TCP 18180' -Direction Inbound -Action Allow -Protocol TCP -LocalAddress 192.168.0.6 -RemoteAddress 192.168.0.0/24 -LocalPort 18180
+```
+
+헬리오스는 이 경로의 접속자를 `192.168.0.6`으로 본다. 루프백에서만 받는 관리 API와 음악 API는 옛 주소로 호출할 수 없다. 관리 화면은 `https://apibond.neurondev.net/admin/`을 쓴다. 옛 대시보드 주소 `18182`는 없앴다.
+
+### 사용하지 않는 SSH 터널
+
+2026-12-24에 예약 작업 `ApibondRust-Helios-LegacyEndpoints`, `-Surface-Link`, `-Backend-Relay`를 비활성화했다. 스크립트 `Forward-OldEndpoints.ps1`, `Surface-Link.ps1`, `Backend-Relay.ps1`은 남겨 두었다. Surface OCR은 장비가 응답하지 않아 꺼 둔 상태다. 장비가 돌아오면 헬리오스에서 직접 연결하도록 다시 설정한다. 그때까지 헬리오스의 `18197` 상태 확인은 503이다.
+
+이전 APIBOND 서버와 대시보드 자동 시작 작업은 비활성화했다.
 
 ## 운영 확인
 
