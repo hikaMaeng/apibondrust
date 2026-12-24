@@ -2,7 +2,6 @@
 
 import json
 from pathlib import Path
-import sys
 import time
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import ProxyHandler, Request, build_opener
@@ -17,9 +16,6 @@ PORTS = {
     'unsloth-studio-images': (8889, 8889),
     'unsloth-studio-videos': (8889, 8889),
     'ace-music-local': (23765, 23765),
-    'modu-adot': (18765, 18765),
-    'modu-kakao': (18765, 18765),
-    'modu-goover': (18765, 18765),
     'meshes': (18781, 18781),
 }
 
@@ -34,11 +30,10 @@ def request(endpoint, body=None):
         return json.load(reply)
 
 
-def switch(include_modu=False):
+def switch():
     settings = request('/settings-read', {})
-    ports = {name: value for name, value in PORTS.items() if include_modu or not name.startswith('modu-')}
     changes = 0
-    for name, (old_port, port) in ports.items():
+    for name, (old_port, port) in PORTS.items():
         backend = settings['backends'][name]
         url = urlsplit(backend['base_url'])
         if url.scheme != 'http' or url.username or url.password:
@@ -63,7 +58,7 @@ def switch(include_modu=False):
             raise RuntimeError('Backend update failed: ' + state.get('error', 'unknown'))
         if state['state'] == 'succeeded':
             updated = request('/settings-read', {})
-            for name, (_, port) in ports.items():
+            for name, (_, port) in PORTS.items():
                 url = urlsplit(updated['backends'][name]['base_url'])
                 if url.hostname != CENTRAL or url.port != port:
                     raise RuntimeError(f'Backend route not applied: {name}')
@@ -75,4 +70,4 @@ def switch(include_modu=False):
 
 
 if __name__ == '__main__':
-    switch(include_modu='--include-modu' in sys.argv[1:])
+    switch()
