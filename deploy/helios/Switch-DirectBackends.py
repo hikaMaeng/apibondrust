@@ -17,7 +17,6 @@ PORTS = {
     'unsloth-studio-images': (8889, 8889),
     'unsloth-studio-videos': (8889, 8889),
     'ace-music-local': (23765, 23765),
-    'comicai-klein-local': (18890, 18890),
     'modu-adot': (18765, 18765),
     'modu-kakao': (18765, 18765),
     'modu-goover': (18765, 18765),

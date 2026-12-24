@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$ResultFile)
 $ErrorActionPreference = 'Stop'
-$ports = @(8765,8889,23765,18890,18765,18781)
+$ports = @(8765,8889,23765,18765,18781)
 $central = '192.168.0.6'
 $helios = '192.168.0.31'
 $registry = 'HKLM:\SYSTEM\CurrentControlSet\Services\PortProxy\v4tov4\tcp'
