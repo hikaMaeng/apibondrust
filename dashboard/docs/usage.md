@@ -1,6 +1,13 @@
 # 운영 배포와 로컬 개발
 
-저장소 루트에서 운영 배포를 시작합니다. [배포 절차](../../deploy/helios/README.md)의 Git 및 시험 조건을 확인하세요.
+저장소 루트에서 개발을 마칠 때 배포 후보를 준비합니다. [배포 절차](../../deploy/helios/README.md)의 Git 및 시험 조건을 확인하세요.
+
+```powershell
+powershell -NoProfile -File .\deploy\helios\Deploy-Helios.ps1 -Prepare
+powershell -NoProfile -File .\deploy\helios\Deploy-Helios.ps1 -CheckCandidate
+```
+
+운영 전환 시 아래 명령이나 대시보드의 `npm run deploy`를 실행합니다.
 
 ```powershell
 powershell -NoProfile -File .\deploy\helios\Deploy-Helios.ps1

@@ -1,4 +1,5 @@
 import json
+import shutil
 from contextlib import contextmanager
 from pathlib import Path
 import tempfile
@@ -29,6 +30,7 @@ class ReleasePipelineTests(unittest.TestCase):
             path.write_text(filename, encoding='utf-8')
         archive = self.root / 'release.zip'
         metadata = {'runId': self.run_id, 'revision': 'a' * 40, 'version': '0.1.1', 'kind': 'source'}
+        metadata.update(toolchain={}, ruventRevision='r')
         artifact.package(self.root / 'payload', archive, metadata,
                          {name: package / 'bin' / name for name in artifact.BINARIES},
                          package / 'manager', package / 'host', package / 'web')
@@ -46,6 +48,137 @@ class ReleasePipelineTests(unittest.TestCase):
         (extracted / 'web/front/index.html').write_text('changed', encoding='utf-8')
         with self.assertRaises(ValueError):
             artifact.verify_tree(extracted, manifest)
+
+    def staged(self):
+        app = self.root / 'app'
+        app.mkdir()
+        artifact.write_json(app / 'release.json', {'runId': 'previous'})
+        run = self.root / self.run_id
+        run.mkdir()
+        self.sha = artifact.digest(self.fixture().rename(run / 'release.zip'))
+        self.releases = dict.fromkeys(('gateway', 'worker', 'server'), 'old')
+        self.enterContext(patch.multiple(remote, APP=app, LIVE=app / 'live', WEB=app / 'web',
+                                         RUNS=self.root, ACTIVE=self.root / 'active.json'))
+        self.enterContext(patch.object(remote, 'runtime', return_value=Mock(state={'releases': self.releases})))
+        self.enterContext(patch.object(remote, 'preflight', side_effect=artifact.verify_tree))
+        self.register = self.enterContext(patch.object(remote, 'register_tasks'))
+        remote.prepare(run, self.sha)
+        payload = self.root / 'payload'
+        shutil.copytree(payload / 'binaries', remote.LIVE / 'releases/old')
+        for relative, live in remote.live_code():
+            source = payload / relative
+            live.parent.mkdir(parents=True, exist_ok=True)
+            (shutil.copy2 if source.is_file() else shutil.copytree)(source, live)
+        return run
+
+    def test_prepare_check_and_resume_cannot_activate(self):
+        run = self.staged()
+        remote.inspect_candidate(run, self.sha)
+        with patch.object(deploy, 'ssh', return_value=(run / 'status.json').read_bytes()) as ssh:
+            with self.assertRaisesRegex(RuntimeError, 'not been activated'):
+                deploy.resume(run.name)
+            self.assertEqual(ssh.call_count, 1)
+        with self.assertRaisesRegex(RuntimeError, 'not requested'):
+            remote.apply(run)
+        self.register.assert_not_called()
+        self.assertEqual(remote.read(remote.APP / 'release.json'), {'runId': 'previous'})
+        self.assertFalse(remote.ACTIVE.exists())
+
+    def test_changed_candidate_or_base_blocks_activation(self):
+        run = self.staged()
+        with self.assertRaisesRegex(RuntimeError, 'archive changed'):
+            remote.inspect_candidate(run, '0' * 64, True)
+        (run / 'candidate/web/front/index.html').write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'hashes differ'):
+            remote.inspect_candidate(run, self.sha, True)
+        artifact.write_json(remote.APP / 'release.json', {'runId': 'another'})
+        with self.assertRaisesRegex(RuntimeError, 'Installation changed'):
+            remote.inspect_candidate(run, self.sha, True)
+        self.register.assert_not_called()
+
+    def test_identical_release_preserves_all_processes(self):
+        run = self.staged()
+        remote.inspect_candidate(run, self.sha, True)
+        self.register.assert_not_called()
+        status = remote.read(run / 'status.json')
+        self.assertEqual((status['status'], status['mode'], status['release']), ('success', 'unchanged', self.releases))
+        with self.assertRaisesRegex(RuntimeError, 'not prepared'):
+            remote.inspect_candidate(run, self.sha, True)
+
+    def test_server_native_and_rehearsal_require_full_activation(self):
+        run = self.staged()
+        manifest = remote.read(run / 'release.json')
+        self.assertEqual(remote.deployment_mode({**manifest, 'kind': 'rehearsal'}, self.releases), 'full')
+        for path in [remote.WEB / 'dist/server/index.js', remote.APP / 'dashboard/host/runtime.py',
+                     remote.APP / 'deploy/apibond-live.py', remote.LIVE / 'releases/old/ruvent-server.exe']:
+            with self.subTest(path=path):
+                original = path.read_bytes()
+                path.write_bytes(b'old')
+                self.assertEqual(remote.deployment_mode(manifest, self.releases), 'full')
+                path.write_bytes(original)
+
+    def front_update(self, failure=False):
+        run = self.staged()
+        index = remote.WEB / 'dist/front/index.html'
+        index.write_bytes(b'old')
+        remote.inspect_candidate(run, self.sha, True)
+        self.register.assert_called_once_with(run)
+        self.assertEqual(remote.read(run / 'status.json')['mode'], 'front')
+        with (patch.object(remote, 'stop_services') as stop, patch.object(remote, 'gate') as gate,
+              patch.object(remote, 'stop_web') as stop_web, patch.object(remote, 'start_dashboard') as start):
+            if failure:
+                start.side_effect = [RuntimeError('health'), None]
+                with self.assertRaisesRegex(RuntimeError, 'health'):
+                    remote.apply(run)
+                self.assertEqual(index.read_bytes(), b'old')
+                self.assertEqual(remote.read(run / 'status.json')['status'], 'rolled-back')
+                self.assertEqual(remote.read(remote.APP / 'release.json'), {'runId': 'previous'})
+            else:
+                remote.apply(run)
+                stop_web.assert_called_once_with(remote.TASKS[2], 18182, remote.NODE, 'dist/server/index.js')
+                start.assert_called_once_with(self.releases)
+                self.assertEqual(index.read_bytes(), b'web/front/index.html')
+                self.assertEqual((run / 'previous/web/front/index.html').read_bytes(), b'old')
+                self.assertEqual(remote.read(run / 'status.json')['release'], self.releases)
+            stop.assert_not_called()
+            gate.assert_not_called()
+        self.assertFalse(remote.ACTIVE.exists())
+
+    def test_front_activation(self):
+        self.front_update()
+
+    def test_front_rollback(self):
+        self.front_update(failure=True)
+
+    def test_missing_stale_or_unpublished_candidate_stops_before_activation(self):
+        saved = self.root / 'candidate.json'
+        with patch.object(deploy, 'CANDIDATE', saved), patch.object(deploy, 'worker') as worker:
+            with self.assertRaisesRegex(RuntimeError, 'No candidate'):
+                deploy.candidate('a' * 40, True)
+            artifact.write_json(saved, {'runId': self.run_id, 'revision': 'b' * 40})
+            with self.assertRaisesRegex(RuntimeError, 'does not match'):
+                deploy.candidate('a' * 40, True)
+            with patch.object(deploy, 'upstream_head', return_value='b' * 40):
+                with self.assertRaisesRegex(RuntimeError, 'published main'):
+                    deploy.ensure_current('a' * 40)
+            worker.assert_not_called()
+
+    def test_native_reuse_requires_matching_inputs_and_accepted_hashes(self):
+        run = self.staged()
+        shutil.copytree(self.root / 'payload', run / 'payload')
+        status = {'runId': self.run_id, 'revision': 'a' * 40}
+        artifact.write_json(run / 'acceptance.json', dict(status, status='passed'))
+        artifact.write_json(run / 'result.json', dict(status, status='success'))
+        artifact.write_json(run / 'artifact.json', dict(status, sha256=self.sha))
+        metadata = dict(status, toolchain={}, ruventRevision='r', nativeRecipe=1)
+        with (patch.object(deploy, 'RUNS', self.root), patch.dict(deploy.os.environ, {}, clear=True),
+              patch.object(deploy, 'native_inputs', return_value=['same']) as inputs):
+            self.assertTrue(deploy.prior_binaries(metadata))
+            inputs.side_effect = [['before'], ['after']]
+            self.assertIsNone(deploy.prior_binaries(metadata))
+            inputs.side_effect = None
+            (run / 'payload/binaries/ruvent-server.exe').write_bytes(b'changed')
+            self.assertIsNone(deploy.prior_binaries(metadata))
 
     def test_path_guards(self):
         for name in ('../escape', 'host/../../escape', 'C:/file', 'web\\secret', 'manager/admin-token.dpapi', 'web/data/login.sqlite'):

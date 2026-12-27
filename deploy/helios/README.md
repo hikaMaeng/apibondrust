@@ -4,37 +4,43 @@
 
 운영 폴더는 `C:\Users\USER\Desktop\APIBond`이며 실행 파일은 `app`, 예약 작업 스크립트는 `ops`, 출력 로그는 `logs`에 있다. 운영 폴더와 다른 볼륨의 `D:\APIBond-Recovery`에서 프로세스 감시와 복구 기록을 관리한다.
 
-## 개발 후 배포
+## 개발을 마칠 때
 
-개발 PC(hikaTR)에서 변경 범위를 시험하고 커밋한 뒤 `main`으로 합친다. `main`의 작업 트리가 깨끗해야 배포를 시작한다. 헬리오스의 `app`은 실행용 설치본이다. 코드와 의존성은 개발 PC에서 빌드한다.
+개발 PC에서 변경을 커밋하고 깨끗한 `main`에서 후보를 준비한다. 빌드와 시험, `origin/main` 게시, 헬리오스 전송과 압축 해제까지 이때 끝낸다. 준비 중에도 운영 서비스는 요청을 받는다.
 
-저장소 루트에서 아래 명령을 실행한다.
+```powershell
+powershell -NoProfile -File .\deploy\helios\Deploy-Helios.ps1 -Prepare
+powershell -NoProfile -File .\deploy\helios\Deploy-Helios.ps1 -CheckCandidate
+```
+
+`-CheckCandidate`가 `Ready`와 배포 ID, Git SHA, 버전, 전환 방식을 출력하면 준비가 끝난다. 같은 HEAD로 `-Prepare`를 다시 실행하면 아직 쓰지 않은 후보를 재검사한다. 후보가 손상됐거나 준비 후 운영본이 바뀌었다면 `-Prepare -Rebuild`로 새로 만든다. 이 옵션은 이전 실행 파일도 재사용하지 않는다.
+
+- Git 아카이브에서 Rust 포맷, Clippy와 워크스페이스 시험을 실행한다. 대시보드의 `npm ci`, 구조·Compose·문서·i18n 검사, lint·시험·빌드와 Python 시험은 Rust 작업과 병렬로 진행한다.
+- 개발 PC에 보관한 직전 운영 배포의 성공 기록, 도구 버전, Rust 빌드 입력, 빌드 절차 버전과 Ruvent 리비전이 일치하면 이전 ZIP과 실행 파일의 SHA-256을 대조한다. 모두 통과한 경우에만 게이트웨이·워커·Ruvent 실행 파일을 재사용한다. 빌드 명령이나 환경을 바꿀 때는 `deploy.py`의 `nativeRecipe`도 올린다.
+- 새로 빌드할 때는 `Cargo.lock`에 고정한 Git 리비전으로 Ruvent 서버를 설치한다. 일반 Git push로 시험한 SHA를 게시하고 원격 SHA를 확인한 뒤 전송한다.
+- 헬리오스는 ZIP과 파일별 SHA-256, Node.js와 Python 버전, 운영 설정 호환성 및 현재 서비스 상태를 확인한다. 후보는 `deployments/<배포-ID>/candidate`에 두며 준비 단계에서는 운영 예약 작업을 바꾸지 않는다.
+
+Rust·Cargo 1.96.0, Node.js 26.4.0, npm 11.17.0, Python 3.13.15를 쓴다. 공식 명령은 개발 PC의 `work/helios-deploy/toolchain/node-v26.4.0-win-x64`가 있으면 그곳의 Node.js와 npm을 먼저 찾는다. 브라우저 시험에는 Chrome과 Playwright 1.59.1을 사용한다.
+
+## 운영 전환
 
 ```powershell
 powershell -NoProfile -File .\deploy\helios\Deploy-Helios.ps1
 ```
 
-`dashboard`에서 실행하는 `npm run deploy`도 같은 명령을 호출한다.
+`dashboard`의 `npm run deploy`도 같은 명령이다. 기본 명령은 준비된 후보만 사용한다. 후보가 없거나 작업 트리에 변경이 남았거나 로컬과 원격 `main`이 후보의 SHA와 다르면 중단한다. 헬리오스에서 후보의 무결성, 준비 당시 운영 리비전과 현재 상태를 다시 확인한다.
 
-| 순서 | 자동 실행 내용 |
+| 전환 방식 | 운영 동작 |
 | --- | --- |
-| 1 | 개발 PC의 `main` 및 깨끗한 작업 트리, 헬리오스 SSH 호스트 및 현재 서비스 상태 확인 |
-| 2 | HEAD의 Git 아카이브 생성, Rust 포맷·Clippy·워크스페이스 시험·릴리스 빌드 |
-| 3 | `npm ci`, 대시보드 구조·Compose·문서·i18n 검사, 타입 검사·시험·운영 빌드, Python 시험 |
-| 4 | `Cargo.lock`의 Ruvent Git 리비전으로 `ruvent-server` 설치, 아카이브와 파일별 SHA-256 생성 |
-| 5 | `origin/main`에 시험한 HEAD 게시 및 원격 SHA 확인, SSH 전송 및 헬리오스 파일 검증 |
-| 6 | 운영 설정 호환성 검사, 기존 요청과 대기열이 비는 시점까지 최대 30분간 서비스 유지, 유입 차단과 잔여 요청 재확인, 프로세스 종료 및 운영 데이터 백업 |
-| 7 | 게이트웨이·워커·Ruvent 릴리스 변경, 대시보드와 브리지 교체, SYSTEM 예약 작업으로 기동 |
-| 8 | 네이티브 런타임, 브리지, 대시보드와 모델 목록 정상 확인 후 유입 차단 해제 |
-| 9 | HTTPS `/admin/`, 대시보드 상태, LAN 서명 `/v1/models`, `qwen38-27b` 일반 추론 및 SSE 종료, Chrome 로그인 화면 렌더링 확인 |
+| `unchanged` | 설치 파일이 같으면 릴리스 기록만 갱신한다. 실행 중인 프로세스와 네이티브 릴리스 ID는 그대로 둔다. |
+| `front` | `web/front`만 다르면 화면 파일을 교체하고 시작 시 화면 파일명을 읽는 대시보드만 재기동한다. 내부 검사에 실패하면 이전 화면을 복구한다. |
+| `full` | 나머지 변경과 리허설은 전체 교체 절차를 따른다. |
 
-빌드 도구 버전은 Rust·Cargo 1.96.0, Node.js 26.4.0, npm 11.17.0, Python 3.13.15이다. 운영 브라우저 시험에는 개발 PC의 Chrome과 Playwright 1.59.1을 쓴다. `deploy.py`의 버전 검사와 잠금 파일을 함께 관리한다. 대시보드 빌드의 Git Bash는 개발 PC의 Git 설치에서 찾는다. 헬리오스의 Node.js와 Python 버전도 릴리스 메타데이터와 대조한다.
+전체 교체 때는 최대 30분 동안 서비스를 유지하며 진행 중인 요청과 대기열이 비기를 기다린다. 유입을 차단한 뒤 남은 요청을 재확인하고 프로세스를 종료한다. 운영 데이터를 백업한 다음 코드와 실행 파일을 교체한다. SYSTEM 예약 작업으로 기동한 뒤 런타임, 브리지, 대시보드와 모델 목록을 확인하고 유입을 다시 연다. Ruvent 0.2에서 이전할 때는 저널 설정을 제거한다. 교체 중 복구하면 백업한 설정을 되돌린다.
 
-배포 ID는 UTC 시각과 Git SHA의 앞 12자리로 구성한다. 배포 명령은 다른 배포와의 동시 실행, 변경 중인 소스, 빌드·시험 오류 및 호스트 불일치 시 중단한다. 단계 5에서 게시할 때 일반 Git push를 사용하므로 원격을 덮어쓰지 않는다.
+전환 방식과 관계없이 HTTPS `/admin/`, 상태 API와 LAN 서명 `/v1/models`를 확인한다. `qwen38-27b` 일반 추론 및 SSE 종료 확인과 Chrome 로그인 화면 검사는 병렬로 실행한다. 화면 변경이 있으면 운영 브라우저에서 변경한 기능도 직접 검증한다.
 
-기능별 시험은 개발 과정에서 수행하며 화면 수정이 있으면 배포 후 실제 운영 페이지에서 브라우저로 확인한다. 완료 보고에는 Git SHA, 배포 ID, 자동 시험 결과와 변경 기능의 확인 결과를 남긴다.
-
-Ruvent 0.3.0은 저널이 없다. 0.3.0을 처음 배포할 때 단계 7에서 `ruvent-server.json`의 저널 항목을 지우고, 이전 코드로 복구하면 백업한 설정을 되돌린다. 리허설은 설정을 바꾸지 않는다.
+배포 ID는 UTC 시각과 Git SHA 앞 12자리로 구성한다. 로컬 `work/helios-deploy/candidate.json`이 후보를 가리킨다. 실행 폴더의 `preparation.json`에는 준비 단계별 시간, `acceptance.json`에는 전환 명령에서 공개 응답 확인까지 걸린 시간과 검증 완료까지의 시간을 초 단위로 기록한다. 재개하면 재개 시점부터 잰다. 서비스 중단 시간은 별도로 측정해야 한다.
 
 ## 상태 확인과 재개
 
@@ -49,7 +55,7 @@ Ruvent 0.3.0은 저널이 없다. 0.3.0을 처음 배포할 때 단계 7에서 `
 .\deploy\helios\Deploy-Helios.ps1 -ResumeRun <배포-ID>
 ```
 
-`-CheckOnly`는 작업 트리가 dirty여도 운영 상태를 출력한다. 실제 소스 배포는 깨끗한 `main`을 요구한다. `-Rehearse`는 현재 운영 중인 실행 파일과 웹 산출물을 내보내 동일한 SHA-256의 파일을 재설치한다.
+`-CheckOnly`는 작업 트리가 dirty여도 운영 상태를 출력한다. `-Rehearse`는 현재 운영 중인 실행 파일과 웹 산출물을 내보내 동일한 SHA-256의 파일을 재설치한다. `-ResumeRun`은 전환 요청을 받은 `queued` 상태부터 재개한다. `prepared` 상태는 기본 명령으로만 전환한다.
 
 이 PC의 `work/helios-deploy/runs/<배포-ID>/`에는 원본 Git 아카이브, 릴리스 ZIP, 전송 해시, 빌드 도구 버전, 시험 로그 `logs/`, `result.json`, `acceptance.json`과 브라우저 증거 `browser/`를 보관한다. 헬리오스의 `deployments/<배포-ID>/`에서는 검사용 `release.json`, 상태 `status.json`, 오류 `errors.log`, 이전 코드 `previous/` 및 데이터 `backup/`을 확인한다. 현재 설치 정보는 `app/release.json`에서 읽는다. 배포 완료 조건은 `result.json`의 `success`와 `acceptance.json`의 `passed`다.
 
@@ -97,7 +103,7 @@ netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=18180 conn
 New-NetFirewallRule -DisplayName 'APIBond old gateway forward TCP 18180' -Direction Inbound -Action Allow -Protocol TCP -LocalAddress 192.168.0.6 -RemoteAddress 192.168.0.0/24 -LocalPort 18180
 ```
 
-헬리오스는 이 경로의 접속자를 `192.168.0.6`으로 본다. 관리 API와 음악 API는 루프백 요청만 받으므로 옛 주소로 호출할 수 없다. 관리 화면은 `https://apibond.neurondev.net/admin/`을 쓴다. 옛 대시보드 주소 `18182`는 없앴다.
+이 경로로 접속하면 헬리오스에 보이는 클라이언트 주소는 `192.168.0.6`이다. 관리 API와 음악 API는 루프백 요청만 받으므로 옛 주소로 호출할 수 없다. 관리 화면은 `https://apibond.neurondev.net/admin/`을 쓴다. 옛 대시보드 주소 `18182`는 없앴다.
 
 ### 사용하지 않는 SSH 터널
 

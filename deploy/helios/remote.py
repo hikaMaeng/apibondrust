@@ -14,6 +14,7 @@ import sys
 import time
 from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
+from zipfile import ZipFile
 
 from artifact import BINARIES, MANAGERS, RUN_ID, catalog, digest, package, unpack, verify_tree, write_json
 
@@ -111,6 +112,34 @@ def binary_paths(releases):
 def live_code():
     return [('manager/' + name, APP / 'deploy' / name) for name in MANAGERS] + [
         ('host', APP / 'dashboard/host'), ('web', WEB / 'dist')]
+
+
+def deployment_mode(manifest, releases):
+    if manifest['kind'] != 'source':
+        return 'full'
+    files = manifest['files']
+    for name, path in binary_paths(releases).items():
+        if digest(path) != files['binaries/' + name]['sha256']:
+            return 'full'
+    for relative, live in live_code():
+        if relative.startswith('manager/'):
+            if digest(live) != files[relative]['sha256']:
+                return 'full'
+            continue
+        expected = {key.removeprefix(relative + '/'): value for key, value in files.items()
+                    if key.startswith(relative + '/')}
+        installed = catalog(live)
+        if relative == 'host':
+            installed = {k: v for k, v in installed.items() if '__pycache__' not in Path(k).parts}
+        if installed != expected:
+            if relative == 'web' and server_files(installed) == server_files(expected):
+                return 'front'
+            return 'full'
+    return 'unchanged'
+
+
+def server_files(files):
+    return {name: record for name, record in files.items() if not name.startswith('front/')}
 
 
 def preflight(candidate, manifest):
@@ -266,9 +295,9 @@ def transition(run, active, phase):
     print(phase, flush=True)
 
 
-def replace_code(run):
+def replace_code(run, paths=None):
     previous = run / 'previous'
-    for relative, live in live_code():
+    for relative, live in live_code() if paths is None else paths:
         source = run / 'candidate' / relative
         old = previous / relative
         old.parent.mkdir(parents=True, exist_ok=True)
@@ -278,9 +307,9 @@ def replace_code(run):
         source.rename(live)
 
 
-def restore_code(run):
+def restore_code(run, paths=None):
     previous = run / 'previous'
-    for relative, live in reversed(live_code()):
+    for relative, live in reversed(live_code() if paths is None else paths):
         old = previous / relative
         if old.exists():
             if live.exists():
@@ -295,10 +324,47 @@ def restore_code(run):
 def finish(run, active, manifest):
     selected = {component: active['runId'] for component in ('server', 'worker', 'gateway')}
     start_services(selected)
+    record_success(run, manifest, selected, 'full', active['attempts'])
+    ACTIVE.unlink()
+
+
+def record_success(run, manifest, releases, mode, attempts=1):
     write_json(APP / 'release.json', {key: manifest[key] for key in ('kind', 'revision', 'version', 'runId')})
-    gate(active['runId'], False)
-    write_json(run / 'status.json', {'status': 'success', 'runId': active['runId'], 'revision': manifest['revision'],
-                                    'release': selected, 'attempts': active['attempts']})
+    if mode == 'full':
+        gate(run.name, False)
+    write_json(run / 'status.json', {'status': 'success', 'runId': run.name, 'revision': manifest['revision'],
+                                    'release': releases, 'mode': mode, 'attempts': attempts})
+
+
+def start_dashboard(releases):
+    task_command(TASKS[2], 'Enable')
+    powershell(f"if((Get-ScheduledTask -TaskName '{TASKS[2]}').State -ne 'Running'){{Start-ScheduledTask -TaskName '{TASKS[2]}'}}")
+    wait_for(lambda: verify_running(releases), 60, 'Dashboard health failed')
+
+
+def switch_front(run, active, manifest, recovering=False):
+    # Node reads the entry filename once at startup. Only that process needs to reload.
+    paths = [('web/front', WEB / 'dist/front')]
+    releases = active['previousReleases']
+    if not recovering:
+        transition(run, active, 'front')
+        try:
+            stop_web(TASKS[2], 18182, NODE, 'dist/server/index.js')
+            replace_code(run, paths)
+            start_dashboard(releases)
+            record_success(run, manifest, releases, 'front')
+        except Exception:
+            switch_front(run, active, manifest, recovering=True)
+            raise
+        ACTIVE.unlink()
+        return
+    transition(run, active, 'front-rollback')
+    if (run / 'previous/web/front').exists():
+        stop_web(TASKS[2], 18182, NODE, 'dist/server/index.js')
+        restore_code(run, paths)
+    start_dashboard(releases)
+    write_json(APP / 'release.json', active['previousMetadata'])
+    write_json(run / 'status.json', {'status': 'rolled-back', 'runId': run.name, 'mode': 'front'})
     ACTIVE.unlink()
 
 
@@ -320,6 +386,10 @@ def apply(run):
             active = read(ACTIVE)
             if active['runId'] != run.name:
                 raise RuntimeError('Another deployment is incomplete')
+            if active['phase'] in ('front', 'front-rollback'):
+                active['attempts'] += 1
+                switch_front(run, active, manifest, recovering=True)
+                return
             if active['phase'] in ('activating', 'needs-recovery'):
                 active['attempts'] += 1
                 transition(run, active, 'activating')
@@ -340,11 +410,21 @@ def apply(run):
             rollback(run, active)
             return
         candidate = run / 'candidate'
-        preflight(candidate, manifest)
+        status = read(run / 'status.json')
+        if status['status'] != 'queued':
+            raise RuntimeError('Activation was not requested')
+        manifest = validate(run, status, status['sha256'])
         rt = runtime()
-        wait_for_idle(run, rt)
         current = rt.state['releases']
         active = {'runId': run.name, 'previousReleases': current, 'phase': 'stopping', 'attempts': 1}
+        mode = deployment_mode(manifest, current)
+        if mode not in ('front', 'full') or mode != status['mode']:
+            raise RuntimeError('Live code changed after activation request')
+        if mode == 'front':
+            active['previousMetadata'] = status['base']
+            switch_front(run, active, manifest)
+            return
+        wait_for_idle(run, rt)
         transition(run, active, 'stopping')
         try:
             gate(run.name, True)
@@ -401,7 +481,44 @@ def prepare(run, sha):
         manifest = unpack(run / 'release.zip', run / 'candidate', sha, run.name)
         preflight(run / 'candidate', manifest)
         write_json(run / 'release.json', manifest)
-        powershell(f"""
+        write_json(run / 'status.json', {'status': 'prepared', 'runId': run.name, 'revision': manifest['revision'],
+                                        'base': read(APP / 'release.json'), 'sha256': sha})
+
+
+def validate(run, status, sha):
+    if ACTIVE.exists() or status['runId'] != run.name or status['base'] != read(APP / 'release.json'):
+        raise RuntimeError('Installation changed since preparation or recovery pending')
+    if sha != status['sha256'] or digest(run / 'release.zip') != sha:
+        raise RuntimeError('Staged archive changed')
+    with ZipFile(run / 'release.zip') as bundle:
+        manifest = json.loads(bundle.read('release.json'))
+    if (manifest['runId'] != run.name or manifest['revision'] != status['revision']
+            or manifest != read(run / 'release.json') or manifest != read(run / 'candidate/release.json')):
+        raise RuntimeError('Staged release metadata changed')
+    preflight(run / 'candidate', manifest)
+    return manifest
+
+
+def inspect_candidate(run, sha, activate=False):
+    with lock():
+        status = read(run / 'status.json')
+        if status['status'] != 'prepared':
+            raise RuntimeError('Candidate is not prepared')
+        manifest = validate(run, status, sha)
+        releases = runtime().state['releases']
+        mode = deployment_mode(manifest, releases)
+        print('Ready', run.name, manifest['revision'], manifest['version'], mode, flush=True)
+        if not activate:
+            return
+        if mode == 'unchanged':
+            record_success(run, manifest, releases, mode)
+            return
+        register_tasks(run)
+        write_json(run / 'status.json', {**status, 'status': 'queued', 'mode': mode})
+
+
+def register_tasks(run):
+    powershell(f"""
 $principal=New-ScheduledTaskPrincipal -UserId SYSTEM -LogonType ServiceAccount -RunLevel Highest
 $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 $name='APIBond-Deploy-{run.name}'
@@ -417,7 +534,6 @@ $boot=New-ScheduledTaskTrigger -AtStartup
 $periodic=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Minutes 5)
 Register-ScheduledTask -TaskName 'APIBond-Deployment-Recovery' -Action $recoveryAction -Trigger @($boot,$periodic) -Principal $principal -Settings $settings -Force | Out-Null
 """)
-        write_json(run / 'status.json', {'status': 'prepared', 'runId': run.name, 'revision': manifest['revision']})
 
 
 def export_installed(run):
@@ -443,6 +559,8 @@ def main():
         raise RuntimeError('Unexpected deployment directory')
     if action == 'prepare':
         prepare(run, sys.argv[3])
+    elif action in ('check', 'activate'):
+        inspect_candidate(run, sys.argv[3], activate=action == 'activate')
     elif action == 'apply':
         apply(run)
     elif action == 'export':
@@ -455,11 +573,13 @@ if __name__ == '__main__':
     try:
         main()
     except Exception as error:
-        if len(sys.argv) >= 3 and RUN_ID.fullmatch(sys.argv[2]):
+        if len(sys.argv) >= 3 and sys.argv[1] in ('prepare', 'apply') and RUN_ID.fullmatch(sys.argv[2]):
             run = RUNS / sys.argv[2]
             if run.is_dir():
                 with (run / 'errors.log').open('a', encoding='utf-8') as log:
                     log.write(f'{type(error).__name__}: {error}\n')
-                if not (run / 'status.json').exists() or read(run / 'status.json').get('status') in ('prepared', 'running'):
+                if ACTIVE.exists() and read(ACTIVE)['runId'] == run.name:
+                    write_json(run / 'status.json', {'status': 'needs-recovery', **read(ACTIVE)})
+                elif not (run / 'status.json').exists() or read(run / 'status.json').get('status') in ('queued', 'running'):
                     write_json(run / 'status.json', {'status':'failed', 'runId':run.name, 'error':type(error).__name__})
         raise
