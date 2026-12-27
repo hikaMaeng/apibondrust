@@ -302,6 +302,17 @@ def finish(run, active, manifest):
     ACTIVE.unlink()
 
 
+def wait_for_idle(run, rt):
+    # The manager checks again after ingress closes for requests racing the gate.
+    write_json(run / 'status.json', {'status': 'running', 'runId': run.name, 'phase': 'waiting-for-idle'})
+
+    def idle():
+        rows = rt.gateway_probe('/status')['backends']
+        return all(not row['active'] and not row['queued'] for row in rows)
+
+    wait_for(idle, 1800, 'No idle interval; existing services left running')
+
+
 def apply(run):
     with lock():
         manifest = read(run / 'release.json')
@@ -330,7 +341,9 @@ def apply(run):
             return
         candidate = run / 'candidate'
         preflight(candidate, manifest)
-        current = runtime().state['releases']
+        rt = runtime()
+        wait_for_idle(run, rt)
+        current = rt.state['releases']
         active = {'runId': run.name, 'previousReleases': current, 'phase': 'stopping', 'attempts': 1}
         transition(run, active, 'stopping')
         try:
@@ -361,11 +374,17 @@ def apply(run):
 def rollback(run, active):
     transition(run, active, 'rolling-back')
     try:
-        if read(LIVE / 'managed-runtime.json')['processes']:
-            stop_services()
-        restore_code(run)
-        restore_event_config(run)
-        select_releases(active['previousReleases'])
+        # A failed drain leaves the original runtime intact. Stopping it
+        # again would repeat the timeout and leave ingress closed.
+        rt = runtime()
+        intact = (not (run / 'backup').exists() and not (run / 'previous').exists()
+                  and rt.state['releases'] == active['previousReleases'] and rt.ready())
+        if not intact:
+            if rt.state['processes']:
+                stop_services()
+            restore_code(run)
+            restore_event_config(run)
+            select_releases(active['previousReleases'])
         start_services(active['previousReleases'])
         gate(run.name, False)
         write_json(run / 'status.json', {'status': 'rolled-back', 'runId': run.name})

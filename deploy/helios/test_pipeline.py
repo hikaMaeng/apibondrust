@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import artifact
 import deploy
@@ -98,6 +98,32 @@ class ReleasePipelineTests(unittest.TestCase):
         manifest.write_text(manifest.read_text(encoding='utf-8').replace('v1', 'v2'), encoding='utf-8')
         with self.assertRaises(RuntimeError):
             deploy.ruvent_revision(source)
+
+    def test_wait_for_idle_leaves_ingress_open(self):
+        runtime = Mock()
+        runtime.gateway_probe.side_effect = [
+            {'backends': [{'active': active, 'queued': queued}]} for active, queued in [(1, 0), (0, 1), (0, 0)]]
+        with patch.object(remote.time, 'sleep'), patch.object(remote, 'gate') as gate:
+            remote.wait_for_idle(self.root, runtime)
+            gate.assert_not_called()
+        self.assertEqual(runtime.gateway_probe.call_count, 3)
+        self.assertFalse((self.root / 'active.json').exists())
+
+    def test_failed_drain_preserves_healthy_original_processes(self):
+        releases = {'worker': 'old', 'server': 'old', 'gateway': 'old'}
+        runtime = Mock(state={'processes': {'worker': 1}, 'releases': releases})
+        runtime.ready.return_value = True
+        with (patch.object(remote, 'ACTIVE', self.root / 'active.json'),
+              patch.object(remote, 'runtime', return_value=runtime),
+              patch.object(remote, 'stop_services') as stop,
+              patch.object(remote, 'start_services') as start,
+              patch.object(remote, 'gate') as gate):
+            remote.rollback(self.root, {'runId': self.root.name, 'previousReleases': releases})
+            stop.assert_not_called()
+            start.assert_called_once_with(releases)
+            gate.assert_called_once_with(self.root.name, False)
+        self.assertEqual(remote.read(self.root / 'status.json')['status'], 'rolled-back')
+        self.assertFalse((self.root / 'active.json').exists())
 
     def test_code_swap_and_rollback_preserve_data(self):
         app = self.root / 'app'

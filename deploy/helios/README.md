@@ -23,7 +23,7 @@ powershell -NoProfile -File .\deploy\helios\Deploy-Helios.ps1
 | 3 | `npm ci`, 대시보드 구조·Compose·문서·i18n 검사, 타입 검사·시험·운영 빌드, Python 시험 |
 | 4 | `Cargo.lock`의 Ruvent Git 리비전으로 `ruvent-server` 설치, 아카이브와 파일별 SHA-256 생성 |
 | 5 | `origin/main`에 시험한 HEAD 게시 및 원격 SHA 확인, SSH 전송 및 헬리오스 파일 검증 |
-| 6 | 운영 설정 호환성 검사, 요청 유입 차단, 기존 요청 처리 완료 대기, 프로세스 종료 및 운영 데이터 백업 |
+| 6 | 운영 설정 호환성 검사, 기존 요청과 대기열이 비는 시점까지 최대 30분간 서비스 유지, 유입 차단과 잔여 요청 재확인, 프로세스 종료 및 운영 데이터 백업 |
 | 7 | 게이트웨이·워커·Ruvent 릴리스 변경, 대시보드와 브리지 교체, SYSTEM 예약 작업으로 기동 |
 | 8 | 네이티브 런타임, 브리지, 대시보드와 모델 목록 정상 확인 후 유입 차단 해제 |
 | 9 | HTTPS `/admin/`, 대시보드 상태, LAN 서명 `/v1/models`, `qwen38-27b` 일반 추론 및 SSE 종료, Chrome 로그인 화면 렌더링 확인 |
@@ -97,7 +97,7 @@ netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=18180 conn
 New-NetFirewallRule -DisplayName 'APIBond old gateway forward TCP 18180' -Direction Inbound -Action Allow -Protocol TCP -LocalAddress 192.168.0.6 -RemoteAddress 192.168.0.0/24 -LocalPort 18180
 ```
 
-헬리오스는 이 경로의 접속자를 `192.168.0.6`으로 본다. 루프백에서만 받는 관리 API와 음악 API는 옛 주소로 호출할 수 없다. 관리 화면은 `https://apibond.neurondev.net/admin/`을 쓴다. 옛 대시보드 주소 `18182`는 없앴다.
+헬리오스는 이 경로의 접속자를 `192.168.0.6`으로 본다. 관리 API와 음악 API는 루프백 요청만 받으므로 옛 주소로 호출할 수 없다. 관리 화면은 `https://apibond.neurondev.net/admin/`을 쓴다. 옛 대시보드 주소 `18182`는 없앴다.
 
 ### 사용하지 않는 SSH 터널
 
