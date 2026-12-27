@@ -109,7 +109,6 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
     let path_query = if ep.api == Api::Music { music::upstream(&request)? } else { request.uri().path_and_query().map(|s| s.as_str()).unwrap_or(&path).to_string() };
     let (parts, body) = request.into_parts();
     let content_length = parts.headers.get("content-length").map(|v| v.to_str().ok().and_then(|s| s.parse::<usize>().ok()).ok_or_else(|| failure(400, "invalid Content-Length"))).transpose()?;
-    let sink = Parts { producer: &gw.producer, inline_max: gw.config.events.inline_body_bytes, part_bytes: gw.config.events.part_bytes };
     let mut meta = Metadata::default();
     let mut body_budget = None;
     let mut inspected_body = None;
@@ -300,6 +299,9 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
         };
         return request.run(gw, access).await;
     }
+    let lease = if speech_control { None } else { gw.pool.acquire().await };
+    let producer = lease.as_ref().map_or(&gw.producer, apibond_pool::Lease::producer).clone();
+    let sink = Parts { producer: &producer, inline_max: gw.config.events.inline_body_bytes, part_bytes: gw.config.events.part_bytes };
     let accepted = match inspected_body {
         Some(data) => sink.place(data).await?,
         None => {
@@ -314,7 +316,7 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
         Accepted::Inline(bytes) => (BodyRef::Inline, bytes),
         Accepted::Series { id, count, len } => (BodyRef::Series { id, count, len }, Bytes::new()),
     };
-    let answer = answer::open(&gw.fanout).await?;
+    let answer = answer::open_on(&gw.fanout, lease).await?;
     let head = CallHead {
         method: method.as_str().to_owned(),
         path_query,
@@ -353,10 +355,10 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
     let payload = head.encode(&headers, &inline);
     drop(inline);
     let event_type = if speech_control { SPEECH_CONTROL } else { CALL };
-    let sent = gw.producer.send(Envelope::claimable(answer.channel, event_type, payload)).await.map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;
+    let sent = producer.send(Envelope::claimable(answer.channel, event_type, payload)).await.map_err(|e| failure(503, format!("event servers unavailable: {e}")))?;
     // The body is in the event now: its admission bytes are free (the original
     // released them once the upstream request was sent).
     drop(body_budget);
-    let guard = CancelGuard::new(gw.producer.clone(), answer.channel, Some(sent));
+    let guard = CancelGuard::new(producer, answer.channel, Some(sent));
     answer::answer(answer, guard, request_permit, Extra { issued_session: issued }, answer::Limits::of(&gw.config.events)).await
 }

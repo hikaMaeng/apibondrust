@@ -159,6 +159,11 @@ impl Default for Transport {
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Events {
+    /// Optional data lanes per pool. Each gateway lane has a producer and a fan-out.
+    /// Worker lanes use one producer on the assigning server. Zero keeps only the core connections.
+    pub pool_max_lanes: usize,
+    /// Return idle expansion sockets to the server after this many seconds.
+    pub pool_idle_secs: u64,
     /// Every event server (`host:port`). Both programs connect to all of them.
     pub servers: Vec<String>,
     /// The environment variable holding the event-server service token. `None`: empty token.
@@ -205,6 +210,8 @@ impl Default for Events {
     fn default() -> Self {
         Self {
             servers: vec!["127.0.0.1:7400".into()],
+            pool_max_lanes: 2048,
+            pool_idle_secs: 60,
             token_env: None,
             call_deadline_ms: 600_000,
             answer_idle_ms: None,

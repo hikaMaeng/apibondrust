@@ -12,12 +12,10 @@
 
 use crate::routing::{Routing, Scope, Selection};
 use apibond_native::probe::{IdProbe, Observe};
-use apibond_wire::names::FRAGMENT;
 use apibond_wire::{Fragment, Headers, Outcome, ResponseHead};
 use bytes::{Bytes, BytesMut};
 use futures_util::{FutureExt, StreamExt};
-use ruvent_client::worker::{Context, EmitError};
-use ruvent_contract::{Channel, Envelope};
+use ruvent_client::worker::Context;
 use std::time::Duration;
 use tokio::sync::Notify;
 
@@ -25,8 +23,7 @@ use tokio::sync::Notify;
 pub struct Relayed<'a> {
     pub cx: &'a Context,
     pub run: [u8; 16],
-    /// The request's channel: every fragment goes there.
-    pub channel: Channel,
+    pub replies: &'a crate::replies::Replies,
     pub routing: &'a Routing,
     pub selection: &'a Selection,
     pub scope: Scope,
@@ -47,11 +44,6 @@ enum Next {
 }
 
 impl Relayed<'_> {
-    /// One fragment on the request's channel, sent now on this run's work connection.
-    async fn fragment(&self, payload: Vec<u8>) -> Result<(), EmitError> {
-        self.cx.emit_now(Envelope::dispatch(self.channel, FRAGMENT, payload)).await
-    }
-
     pub async fn relay(&self, upstream: reqwest::Response) -> Outcome {
         let status = upstream.status();
         let sse = upstream.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|s| s.starts_with("text/event-stream"));
@@ -81,7 +73,22 @@ impl Relayed<'_> {
                 }
             }
         }
-        if self.fragment(Fragment::head_for_run(self.run, 0, &head, &headers)).await.is_err() {
+        let mut stream = self.replies.stream(self.cx).await;
+        tokio::select! {
+            biased;
+            _ = self.cancel.notified() => Outcome::Abort { fragments: 0, message: "cancelled by the client".into() },
+            outcome = async {
+                let outcome = self.stream(&mut stream, head, headers, &mut input, &mut probe).await;
+                if stream.committed().await { outcome } else { Outcome::Abort { fragments: 0, message:"event server did not confirm the response".into() } }
+            } => outcome,
+        }
+    }
+
+    async fn stream<S>(&self, stream: &mut crate::replies::Stream<'_>, head: ResponseHead, headers: Headers, mut input: S, probe: &mut Option<IdProbe>) -> Outcome
+    where
+        S: futures_util::Stream<Item = Result<Bytes, reqwest::Error>> + Unpin,
+    {
+        if stream.fragment(Fragment::head_for_run(self.run, 0, &head, &headers)).await.is_err() {
             return Outcome::Abort { fragments: 0, message: "the gateway's event connection changed during the response".into() };
         }
         let mut sent = 1u32;
@@ -114,10 +121,10 @@ impl Relayed<'_> {
                 }
             }
             let mut buffer = buffer.freeze();
-            self.observe_chunk(&mut probe, &buffer);
+            self.observe_chunk(probe, &buffer);
             while !buffer.is_empty() {
                 let piece = buffer.split_to(self.fragment_limit.min(buffer.len()));
-                if self.fragment(Fragment::body_for_run(self.run, sent, &piece)).await.is_err() {
+                if stream.fragment(Fragment::body_for_run(self.run, sent, &piece)).await.is_err() {
                     return Outcome::Abort { fragments: sent, message: "the gateway's event connection changed during the response".into() };
                 }
                 sent += 1;

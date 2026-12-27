@@ -61,6 +61,8 @@ pub struct Gateway {
     pub producer: Producer,
     /// One member per request in progress, subscribed to its channel.
     pub fanout: Fanout,
+    /// Optional data connections. Status and reload stay on the base pair.
+    pub pool: apibond_pool::Pool,
     classifier: Option<Arc<lm_studio::Classifier>>,
     decisions: Option<Arc<lm_studio::Classifier>>,
     mcp: Option<mcp::Profiles>,
@@ -100,13 +102,14 @@ impl Gateway {
             None
         };
         let credential = credential.into();
+        let pool = apibond_pool::Pool::gateway(connector.clone(), servers, credential.clone(), &config.events);
         let producer = Producer::start(connector.clone(), servers, ProducerConfig { credential: credential.clone(), ..ProducerConfig::default() });
         // A client that falls `fragment_backlog` answer events behind is detached by the fan-out.
         let fanout_config = FanoutConfig { member_buffer: config.events.fragment_backlog.max(1), ..FanoutConfig::default() };
         let fanout = Fanout::start(fanout_config, Upstream::new(connector, Followed(servers.watch())).credential(credential));
         let requests = Arc::new(Semaphore::new(config.limits.max_open_requests));
         let buffer = Arc::new(Semaphore::new(config.limits.buffered_json_budget_bytes));
-        Ok(Arc::new(Gateway { config, keys, tokens, requests, buffer, producer, fanout, classifier, decisions, mcp, telemetry: Arc::default() }))
+        Ok(Arc::new(Gateway { config, keys, tokens, requests, buffer, producer, fanout, pool, classifier, decisions, mcp, telemetry: Arc::default() }))
     }
 
     /// Event servers whose observation connection is up.
@@ -117,7 +120,7 @@ impl Gateway {
     fn health(&self) -> Response {
         let observed = self.observing();
         let (code, status) = if observed == 0 { (axum::http::StatusCode::SERVICE_UNAVAILABLE, "event_servers_unavailable") } else { (axum::http::StatusCode::OK, "ok") };
-        (code, axum::Json(json!({"status":status,"version":env!("CARGO_PKG_VERSION"),"event_servers_observed":observed}))).into_response()
+        (code, axum::Json(json!({"status":status,"version":env!("CARGO_PKG_VERSION"),"event_servers_observed":observed,"event_pool":self.pool.stats()}))).into_response()
     }
 }
 

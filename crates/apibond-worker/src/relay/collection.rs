@@ -3,14 +3,12 @@
 use super::{Relay, RouteError, Scope, to_header_map};
 use crate::routing::Backend;
 use apibond_config::{Api, InboundAuth};
-use apibond_wire::names::FRAGMENT;
 use apibond_wire::{CallHead, Fragment, Headers, Outcome, ResponseHead};
 use axum::http::HeaderMap;
 use bytes::{Bytes, BytesMut};
 use futures_util::{StreamExt, stream};
 use reqwest::Url;
 use ruvent_client::worker::Context;
-use ruvent_contract::Envelope;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -235,13 +233,14 @@ async fn send(relay: &Relay, cx: &Context, run: [u8; 16], body: Vec<u8>) -> Outc
         return Outcome::Complete { head, headers, body: Bytes::from(body) };
     }
     let mut sent = 0;
+    let mut stream = relay.replies.stream(cx).await;
     let mut fragments =
         std::iter::once(Fragment::head_for_run(run, 0, &head, &headers)).chain(body.chunks(relay.events.fragment_bytes).enumerate().map(|(i, bytes)| Fragment::body_for_run(run, i as u32 + 1, bytes)));
     for payload in &mut fragments {
-        if cx.emit_now(Envelope::dispatch(cx.channel(), FRAGMENT, payload)).await.is_err() {
+        if stream.fragment(payload).await.is_err() {
             return Outcome::Abort { fragments: sent, message: "collection response connection changed".into() };
         }
         sent += 1;
     }
-    Outcome::End { fragments: sent }
+    if stream.committed().await { Outcome::End { fragments: sent } } else { Outcome::Abort { fragments: 0, message: "event server did not confirm the collection".into() } }
 }

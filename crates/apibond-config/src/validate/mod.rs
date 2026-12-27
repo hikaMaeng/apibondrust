@@ -131,6 +131,9 @@ impl Config {
 
     fn validate_events(&self, env: &dyn Env) -> Result<()> {
         let e = &self.events;
+        if e.pool_idle_secs == 0 {
+            return Err("events.pool_idle_secs must be positive".into());
+        }
         if e.servers.is_empty() || e.servers.iter().any(|s| s.is_empty()) {
             return Err("events.servers must name at least one host:port".into());
         }

@@ -35,6 +35,7 @@ struct Run {
 }
 
 pub struct Relay {
+    pub(crate) replies: crate::replies::Replies,
     pub routing: Arc<RoutingTable>,
     pub client: reqwest::Client,
     pub parts: Arc<PartStore>,
@@ -88,7 +89,7 @@ impl Relay {
     /// The `status` handler.
     pub async fn status(self: Arc<Self>, cx: Context) -> Result<(), Retry> {
         let mut status = self.routing.status();
-        status["events"] = serde_json::json!({ "calls_per_server": *self.per_server.lock() });
+        status["events"] = serde_json::json!({ "calls_per_server": *self.per_server.lock(), "reply_pools": self.replies.stats() });
         // The ask's own channel is where the answer goes.
         cx.emit_dispatch(cx.channel(), OUTCOME, Outcome::Status(Bytes::from(status.to_string())).encode());
         Ok(())
@@ -199,8 +200,8 @@ impl Relay {
         }
         let relayed = Relayed {
             cx,
+            replies: &self.replies,
             run: run.id,
-            channel: cx.channel(),
             routing: &routing,
             selection: &selection,
             scope,

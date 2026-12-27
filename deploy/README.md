@@ -6,12 +6,12 @@ apibond는 전용 ruvent 이벤트 서버와 워커, 게이트웨이를 한 릴�
 
 ## 릴리스 만들기
 
-apibondrust 루트에서 실행한다. 게이트웨이와 워커는 `Cargo.lock`으로 빌드하고, 이벤트 서버는 ruvent `v0.3.0` 태그로 설치한다.
+apibondrust 루트에서 실행한다. 게이트웨이와 워커는 `Cargo.lock`으로 빌드한다. 이벤트 서버는 ruvent `v0.4.0` 태그로 설치한다.
 
 ~~~powershell
 $releaseName = "apibond-20261202-1"
 cargo build --locked --release -p apibond-gateway -p apibond-worker --target-dir target/apibond-release-app
-cargo install --git https://github.com/hikaMaeng/ruvent.git --tag v0.3.0 --locked --root target/apibond-release-server ruvent-server
+cargo install --git https://github.com/hikaMaeng/ruvent.git --tag v0.4.0 --locked --root target/apibond-release-server ruvent-server
 python deploy/package-live.py $releaseName --app-bin-dir target/apibond-release-app/release --server-exe target/apibond-release-server/bin/ruvent-server.exe
 ~~~
 
@@ -49,7 +49,7 @@ python deploy/apibond-live.py restart
 * [웹 감시기](../dashboard/host/supervision/web/check.py)는 로그인 시 Windows 작업 `ApibondRust-Dashboard-Monitor`로 실행된다. 처음 설치할 때 `dashboard/host/supervision/web/install.ps1 -WebPort 18182 -BridgePort 18183`에 실제 호스트 포트를 지정한다. 상태와 이력은 `%LOCALAPPDATA%\ApiBond\dashboard-monitor` 아래 `status.json`과 `events.jsonl`에서 확인한다. 점검 중에는 이 폴더에 `maintenance` 파일을 두면 웹과 브리지 감시를 일시 중지한다.
 * 1분마다 웹의 `/health`와 브리지의 인증 전 응답을 확인한다. 3회 연속 실패하면 Compose 프로젝트와 서비스, 작업 폴더를 대조한다. 실행 중인 웹 컨테이너는 Docker 상태가 `unhealthy`이고 포트가 일치할 때만 재시작한다. 종료 코드가 0, 137, 143이면 그대로 둔다. 브리지에 연결할 수 없고 포트가 닫혔을 때는 `-BridgeOnly`로 시작한다. 각 구성 요소마다 15분에 두 번까지만 복구를 시도한다.
 * [프로세스 감시기](../dashboard/host/supervision/native/watch.py)는 보호 설정이 있는 설치에서 Ruvent, 워커, 게이트웨이의 프로세스 핸들을 각각 받는다. 정상 종료 시 함께 끝난다. 비정상 종료 시 `managed-runtime.json`의 `protection.home`에 종료 코드, 오류 파일 경로와 복구 결과를 남긴다. [운영 관리자](ruvent_recovery.py)는 종료한 프로세스와 현재 관리 대상의 생성 시각, 릴리스와 볼륨을 대조하고 해당 프로세스만 시작한다. 워커와 게이트웨이는 Ruvent가 포트를 연 뒤 시작한다.
-* 복구가 막히면 `events.jsonl`, `watch.log`와 서버의 `stderr.log`를 확인한다. 원인을 해결한 뒤 `python deploy/apibond-live.py start --component server`로 시작한다. 감시기는 15분에 두 번까지만 자동 기동을 시도한다. 다시 뜬 이벤트 서버는 빈 상태이며, 죽기 전에 받은 요청은 복구되지 않는다.
+* 복구가 막히면 `events.jsonl`, `watch.log`와 서버의 `stderr.log`를 확인한다. 원인을 해결한 뒤 `python deploy/apibond-live.py start --component server`로 시작한다. 감시기는 15분에 두 번까지만 자동 기동을 시도한다. 이벤트 서버가 다시 뜨면 이전에 받은 요청은 사라진다.
 
 이벤트 서버 관찰 연결이 모두 끊기면 게이트웨이의 `/healthz`와 `/admin/healthz`는 HTTP 503과 `event_servers_observed=0`을 반환한다. 복구 후에는 HTTP 200과 연결 수를 확인하고 `/status`에서 워커 설정을 대조한다.
 
@@ -57,9 +57,9 @@ python deploy/apibond-live.py restart
 
 ## 업그레이드와 복구
 
-기존 설정의 복사본과 직전 릴리스를 확보한다. ruvent 0.2에서 0.3으로 올릴 때는 와이어 버전이 달라 이벤트 서버, 워커, 게이트웨이를 함께 바꾸고, `ruvent-server.json`에서 `journal`, `durability`, `storage`, `server_id`, `engine.ack_every`, `memory.release`, `connection.spool_piece`를 지운다. 0.2로 되돌리려면 지우기 전 설정과 저널 디렉터리가 필요하다.
+기존 설정의 복사본과 직전 릴리스를 확보한다. ruvent 0.2에서 0.3으로 올릴 때는 와이어 버전이 달라 이벤트 서버, 워커, 게이트웨이를 함께 바꾼다. `ruvent-server.json`에서 `journal`, `durability`, `storage`, `server_id`, `engine.ack_every`, `memory.release`, `connection.spool_piece`를 지운다. 0.2로 되돌리려면 지우기 전 설정과 저널 디렉터리가 필요하다.
 
-교체 전에 게이트웨이로 들어오는 새 요청을 막고 진행 중인 응답이 끝날 때까지 기다린다. 이벤트 서버는 재시작하면 대기 중인 요청과 착수 기록을 모두 잊으며, 재시작을 걸친 응답은 끊긴다.
+교체 전에 게이트웨이로 들어오는 새 요청을 막고 진행 중인 응답이 끝날 때까지 기다린다. 이벤트 서버를 재시작하면 대기 요청과 착수 기록이 사라지고 전송 중이던 응답이 끊긴다.
 
 이벤트 서버와 워커, 게이트웨이를 모두 새 릴리스로 교체할 때는 다음 명령을 쓴다.
 

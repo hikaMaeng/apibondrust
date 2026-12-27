@@ -36,4 +36,6 @@ futures-util.workspace = true
 async-stream.workspace = true
 
 [dev-dependencies]
+apibond-pool.workspace = true
+ruvent-server.workspace = true
 apibond-wire.workspace = true

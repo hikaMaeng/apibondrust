@@ -79,6 +79,7 @@ version = "0.1.1"
 dependencies = [
  "apibond-config",
  "apibond-native",
+ "apibond-pool",
  "apibond-wire",
  "async-stream",
  "axum",
@@ -134,11 +135,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "apibond-pool"
+version = "0.1.1"
+dependencies = [
+ "apibond-config",
+ "parking_lot 0.13.0",
+ "ruvent-client",
+ "ruvent-proxy",
+ "serde",
+ "tokio",
+]
+
+[[package]]
 name = "apibond-testkit"
 version = "0.1.1"
 dependencies = [
  "apibond-config",
  "apibond-gateway",
+ "apibond-pool",
  "apibond-wire",
  "apibond-worker",
  "async-stream",
@@ -148,6 +162,7 @@ dependencies = [
  "reqwest",
  "ruvent",
  "ruvent-client",
+ "ruvent-server",
  "serde_json",
  "tokio",
 ]
@@ -168,6 +183,7 @@ version = "0.1.1"
 dependencies = [
  "apibond-config",
  "apibond-native",
+ "apibond-pool",
  "apibond-wire",
  "async-stream",
  "axum",
@@ -1697,8 +1713,8 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "ruvent"
-version = "0.3.0"
-source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.3.0#cb77e4fa25a1246732b686ab57246c2816e7c898"
+version = "0.4.0"
+source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.4.0#d6f20cf7a76b491e98bf7a78608aa58ef3c6a05c"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1709,8 +1725,8 @@ dependencies = [
 
 [[package]]
 name = "ruvent-client"
-version = "0.3.0"
-source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.3.0#cb77e4fa25a1246732b686ab57246c2816e7c898"
+version = "0.4.0"
+source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.4.0#d6f20cf7a76b491e98bf7a78608aa58ef3c6a05c"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1724,8 +1740,8 @@ dependencies = [
 
 [[package]]
 name = "ruvent-contract"
-version = "0.3.0"
-source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.3.0#cb77e4fa25a1246732b686ab57246c2816e7c898"
+version = "0.4.0"
+source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.4.0#d6f20cf7a76b491e98bf7a78608aa58ef3c6a05c"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1736,8 +1752,8 @@ dependencies = [
 
 [[package]]
 name = "ruvent-protocol"
-version = "0.3.0"
-source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.3.0#cb77e4fa25a1246732b686ab57246c2816e7c898"
+version = "0.4.0"
+source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.4.0#d6f20cf7a76b491e98bf7a78608aa58ef3c6a05c"
 dependencies = [
  "bytes",
  "ruvent-contract",
@@ -1746,11 +1762,25 @@ dependencies = [
 
 [[package]]
 name = "ruvent-proxy"
-version = "0.3.0"
-source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.3.0#cb77e4fa25a1246732b686ab57246c2816e7c898"
+version = "0.4.0"
+source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.4.0#d6f20cf7a76b491e98bf7a78608aa58ef3c6a05c"
 dependencies = [
  "ruvent-client",
  "ruvent-contract",
+ "tokio",
+]
+
+[[package]]
+name = "ruvent-server"
+version = "0.4.0"
+source = "git+https://github.com/hikaMaeng/ruvent.git?tag=v0.4.0#d6f20cf7a76b491e98bf7a78608aa58ef3c6a05c"
+dependencies = [
+ "bytes",
+ "ruvent",
+ "ruvent-protocol",
+ "serde",
+ "serde_json",
+ "socket2",
  "tokio",
 ]
 

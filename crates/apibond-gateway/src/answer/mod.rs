@@ -43,17 +43,23 @@ impl Limits {
 pub struct Answer {
     pub channel: Channel,
     _member: Member,
+    _lease: Option<apibond_pool::Lease>,
     events: mpsc::Receiver<Arc<Envelope>>,
     run: Option<[u8; 16]>,
 }
 
 /// A fresh request channel, subscribed before the request is registered on it.
 pub async fn open(fanout: &Fanout) -> Result<Answer, ApiError> {
+    open_on(fanout, None).await
+}
+
+pub(crate) async fn open_on(base: &Fanout, lease: Option<apibond_pool::Lease>) -> Result<Answer, ApiError> {
+    let fanout = lease.as_ref().and_then(apibond_pool::Lease::fanout).unwrap_or(base);
     let channel = Channel::new();
     let unavailable = |e: ruvent_proxy::SubscribeError| failure(503, format!("event servers unavailable: {e}"));
     let (member, events) = fanout.attach().await.map_err(unavailable)?;
     member.subscribe(channel).await.map_err(unavailable)?;
-    Ok(Answer { channel, _member: member, events, run: None })
+    Ok(Answer { channel, _member: member, _lease: lease, events, run: None })
 }
 
 /// What reading the request's channel gave.
@@ -306,6 +312,10 @@ fn body_stream(
                 _ => Err(LOST),
             };
             if let Err(message) = result {
+                // A fast sender can fill a small member buffer before Hyper
+                // polls the body. Let it flush the accepted response head
+                // before signalling the broken stream to the HTTP client.
+                tokio::task::yield_now().await;
                 yield Err(io::Error::other(message));
                 break;
             }

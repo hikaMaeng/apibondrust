@@ -19,9 +19,19 @@ OpenAI Chat, Anthropic Messages, Responses, Embeddings 요청을 여러 추론 �
 게이트웨이는 응답 조각을 번호순으로 재조립하고, 워커는 요청 본문 시리즈의 조각을 인덱스로 모은다.
 추론 서버가 모두 차 있으면 503으로 바로 답하지 않는다. 요청이 이벤트 서버에서 호출 기한까지 기다린다.
 
+## Ruvent 연결 풀
+
+Ruvent v0.4.0은 서버 한 대에 접속하는 모든 게이트웨이와 워커의 연결을 합산한다. 기본 설정에서 전체 한도는 2,048개다. 현재 연결 수가 1,792개에 이르면 확장을 거절해 기본 연결과 재접속에 256개를 남긴다. 서버 설정은 [예제](deploy/ruvent-server.example.json)의 `connection.max_connections`와 `connection.reserved_connections`에서 바꾼다.
+
+게이트웨이는 서버마다 요청 전송과 응답 구독에 기본 연결을 하나씩 둔다. 일반 호출은 유휴 연결 쌍을 먼저 쓰고, 응답을 마칠 때까지 같은 쌍을 쓴다. 워커는 작업과 취소 감시에 기본 연결을 하나씩 둔다. 스트리밍 응답과 큰 응답의 조각은 호출을 배정한 서버의 전송 풀로 보내며, 조각 등록을 확인한 뒤 작업 연결로 완료를 알린다. 백엔드 실행 한도는 그대로 유지한다.
+
+두 프로세스는 시작할 때 서버마다 추가 연결 6개를 각각 요청한다. 게이트웨이에서는 3쌍, 워커에서는 전송용 6개다. 빈 연결이 없으면 확장을 시도한다. 서버가 거절하거나 연결 준비가 늦으면 진행 중인 요청 수와 미확인 바이트를 고려해 기존 연결을 공유한다. 확장 연결을 하나도 쓸 수 없으면 기본 연결을 쓴다.
+
+[APIBond 설정](apibond.example.json)에서 `events.pool_idle_secs`는 확장 연결을 회수하기 전 대기 시간이다. 기본값은 60초다. `events.pool_max_lanes`는 풀별 상한이며 게이트웨이는 쌍 단위, 워커는 서버별 전송 연결 단위로 센다. 0으로 두면 기본 연결만 쓴다. 게이트웨이 통계는 `/healthz`의 `event_pool`, 워커 통계는 `/status`의 `events.reply_pools`에서 확인한다.
+
 ## 받아서 빌드하기
 
-Rust 1.95 이상이 필요하다. Cargo는 ruvent의 `v0.3.0` 태그에서 크레이트를 받는다.
+Rust 1.95 이상이 필요하다. Cargo는 ruvent의 `v0.4.0` 태그에서 크레이트를 받는다.
 
 ```sh
 git clone https://github.com/hikaMaeng/apibondrust
@@ -34,7 +44,7 @@ cargo build --release --locked
 이벤트 서버, 워커, 게이트웨이 순서로 띄운다. 워커와 게이트웨이는 같은 설정 파일을 쓴다.
 
 ```sh
-cargo install --git https://github.com/hikaMaeng/ruvent.git --tag v0.3.0 --locked ruvent-server
+cargo install --git https://github.com/hikaMaeng/ruvent.git --tag v0.4.0 --locked ruvent-server
 ruvent-server deploy/ruvent-server.example.json
 # 워커와 게이트웨이는 각각 다른 터미널에서 실행한다.
 APIBOND_EVENTS_TOKEN=apibond-secret-change-me target/release/apibond-worker  --config apibond.example.json

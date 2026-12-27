@@ -31,6 +31,8 @@
   "events": {
     "servers": ["127.0.0.1:7400"],
     "token_env": null,
+    "pool_max_lanes": 2048,
+    "pool_idle_secs": 60,
     "call_deadline_ms": 600000,
     "answer_idle_ms": null,
     "run_limit_ms": 3600000,

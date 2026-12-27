@@ -21,6 +21,7 @@ pub mod cancel;
 pub mod maintenance;
 pub mod parts;
 pub mod relay;
+mod replies;
 pub mod routing;
 pub mod service;
 
@@ -80,7 +81,8 @@ impl ApibondWorker {
         let parts = Arc::new(PartStore::new(&events.parts_dir, Duration::from_secs(events.series_keep_secs)));
         let (cancels, cancel_task) = CancelBook::watch(connector.clone(), servers, credential.clone());
         let slots = routing.call_slots;
-        let relay = Arc::new(Relay { routing: routing.clone(), client: client.clone(), parts: parts.clone(), cancels, events: events.clone(), per_server: Default::default() });
+        let replies = replies::Replies::new(connector.clone(), servers, credential.clone(), events.clone());
+        let relay = Arc::new(Relay { routing: routing.clone(), client: client.clone(), parts: parts.clone(), cancels, events: events.clone(), per_server: Default::default(), replies });
         let worker_config = WorkerConfig { credential, shutdown_grace: Duration::from_secs(config.transport.shutdown_timeout_secs), ..WorkerConfig::default() };
         let worker = Worker::builder(connector, servers)
             .service(service::calls(&relay, slots))

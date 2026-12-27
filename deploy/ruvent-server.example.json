@@ -1,5 +1,6 @@
 {
   "listen": "127.0.0.1:7400",
+  "connection": { "max_connections": 2048, "reserved_connections": 256 },
   "credentials": [
     {
       "name": "apibond",

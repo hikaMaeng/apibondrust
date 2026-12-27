@@ -42,8 +42,7 @@ async fn streaming_holds_capacity_and_cancels() {
     f.wait_idle().await;
 }
 
-/// Many SSE events arrive complete and in order (each upstream chunk is a
-/// fragment; fragments and the result share one connection).
+/// Fragments must arrive in order even when completion uses a different connection.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stream_fragments_arrive_in_order() {
     let f = Fixture::new().await;
