@@ -1,6 +1,7 @@
-"""Measure fresh connections, upload, headers and SSE end for a pinned backend."""
+"""Measure connection setup, upload, headers and SSE end for a pinned backend."""
 
 import argparse
+from contextlib import ExitStack
 import csv
 from datetime import datetime
 import http.client
@@ -36,7 +37,7 @@ def connect(route, https_port):
     return conn
 
 
-def measure(route, pipeline, index, data, https_port):
+def measure(route, pipeline, index, data, https_port, shared=None):
     headers = {
         'Content-Type': 'application/json',
         'X-ApiBond-Backend': 'qwen-tuf',
@@ -45,7 +46,7 @@ def measure(route, pipeline, index, data, https_port):
     }
     if pipeline:
         headers['X-ApiBond-Pipeline'] = 'true'
-    conn = connect(route, https_port)
+    conn = shared if shared is not None else connect(route, https_port)
     row = dict(time=datetime.now().astimezone().isoformat(timespec='milliseconds'),
                route=route, pipeline=pipeline, i=index, size=len(data))
     start = time.perf_counter()
@@ -54,7 +55,9 @@ def measure(route, pipeline, index, data, https_port):
         return round(1000 * (time.perf_counter() - start), 3)
 
     try:
-        conn.connect()
+        if conn.sock is None:
+            conn.connect()
+        sock = conn.sock
         row['connect_ms'] = ms()
         conn.request('POST', '/v1/chat/completions', data, headers)
         row['send_ms'] = ms()
@@ -84,9 +87,12 @@ def measure(route, pipeline, index, data, https_port):
                    prompt_tokens=usage.get('prompt_tokens'), completion_tokens=usage.get('completion_tokens'))
         if not done or reason != 'stop' or not visible:
             raise RuntimeError(row)
+        if shared is not None and conn.sock is not sock:
+            raise RuntimeError('Connection closed during reuse test')
         return row
     finally:
-        conn.close()
+        if shared is None:
+            conn.close()
 
 
 def main():
@@ -95,19 +101,28 @@ def main():
     parser.add_argument('--route', choices=['lan', 'https', 'both'], default='both')
     parser.add_argument('--https-port', type=int, default=443)
     parser.add_argument('--compare-pipeline', action='store_true')
+    parser.add_argument('--reuse', action='store_true', help='Keep one connection per route after warm-up')
     parser.add_argument('--rounds', type=int, default=5)
     args = parser.parse_args()
     routes = ['lan', 'https'] if args.route == 'both' else [args.route]
     cases = [(r, p) for p in ([False, True] if args.compare_pipeline else [False]) for r in routes]
     data = payload(32 * 1024 * 1024)
-    with args.csv.open('x', newline='', encoding='utf-8') as output:
-        warm = measure(routes[0], False, -1, payload(0), args.https_port)
+    with ExitStack() as stack, args.csv.open('x', newline='', encoding='utf-8') as output:
+        pool = {}
+        if args.reuse:
+            for route in routes:
+                pool[route] = connect(route, args.https_port)
+                stack.callback(pool[route].close)
+        warm = measure(routes[0], False, -1, payload(0), args.https_port, pool.get(routes[0]))
         writer = csv.DictWriter(output, fieldnames=list(warm), lineterminator='\n')
         writer.writeheader()
         writer.writerow(warm)
+        if args.reuse:
+            for route in routes[1:]:
+                writer.writerow(measure(route, False, -1, payload(0), args.https_port, pool[route]))
         for i in range(args.rounds):
             for route, pipeline in (cases if i % 2 == 0 else reversed(cases)):
-                row = measure(route, pipeline, i, data, args.https_port)
+                row = measure(route, pipeline, i, data, args.https_port, pool.get(route))
                 writer.writerow(row)
                 output.flush()
                 print(route, pipeline, i, row['head_ms'], row['first_ms'], row['total_ms'], flush=True)

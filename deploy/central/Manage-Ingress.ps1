@@ -67,7 +67,12 @@ if ($Action -eq 'Prepare') {
         $identity = [Security.Principal.SecurityIdentifier]::new($sid)
         $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
     }
-    Set-Acl -LiteralPath $runtime -AclObject $acl
+    # Persist only the DACL, without requesting audit privileges on reinstall.
+    if ($PSVersionTable.PSEdition -eq 'Desktop') {
+        [IO.Directory]::SetAccessControl($runtime, $acl)
+    } else {
+        [IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($runtime), $acl)
+    }
     $env:CGO_ENABLED = '0'
     & go -C $PSScriptRoot test ./...
     if ($LASTEXITCODE -ne 0) { throw 'Native tests failed' }
