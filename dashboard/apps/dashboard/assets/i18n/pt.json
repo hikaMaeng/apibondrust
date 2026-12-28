@@ -9,7 +9,7 @@
   "ops.statistics.hour.button": "Última hora",
   "ops.statistics.day.button": "Últimas 24 horas",
   "ops.statistics.period.label": "Período",
-  "ops.statistics.model.label": "Modelo",
+  "routes.tab.other.text": "Outros",
   "ops.statistics.backend.text": "Servidor de origem",
   "ops.statistics.unknown.text": "Servidor de origem desconhecido",
   "ops.statistics.requests.text": "Solicitações",

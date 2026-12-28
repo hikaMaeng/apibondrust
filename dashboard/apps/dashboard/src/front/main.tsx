@@ -28,6 +28,7 @@ const pages = {
 type Page = keyof typeof pages;
 function activePage(): Page {
   const requested = location.hash.slice(1);
+  if (requested.startsWith("statistics/")) return "statistics";
   if (requested === "checks/mesh") return "checks";
   if (requested === "settings") return "models";
   if (requested.startsWith("tokens/")) return "tokens";

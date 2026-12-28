@@ -9,7 +9,7 @@
   "ops.statistics.hour.button": "最近 1 小时",
   "ops.statistics.day.button": "最近 24 小时",
   "ops.statistics.period.label": "时间范围",
-  "ops.statistics.model.label": "模型",
+  "routes.tab.other.text": "其他",
   "ops.statistics.backend.text": "后端",
   "ops.statistics.unknown.text": "未知后端",
   "ops.statistics.requests.text": "请求数",

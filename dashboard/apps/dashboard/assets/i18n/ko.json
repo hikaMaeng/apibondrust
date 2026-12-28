@@ -9,7 +9,7 @@
   "ops.statistics.hour.button": "최근 1시간",
   "ops.statistics.day.button": "최근 24시간",
   "ops.statistics.period.label": "조회 기간",
-  "ops.statistics.model.label": "모델",
+  "routes.tab.other.text": "기타",
   "ops.statistics.backend.text": "백엔드",
   "ops.statistics.unknown.text": "백엔드 미확인",
   "ops.statistics.requests.text": "요청",

@@ -45,7 +45,7 @@ player named **Generated video**. Both expose a **Download** link.
 
 Removing or renaming any of these is a breaking change for the smoke tests.
 Prefer adding a new hook over repurposing one.
-The Statistics link opens a single main region with a Model selector and pressed-state period buttons. Model detail has a heading with the model alias. Browser tests use those names, the Backend table, and the status or alert shown for loading, empty, and unavailable data.
+The Statistics link opens a single main region with a tablist named by the page heading and pressed-state period buttons. Each model in the active tabpanel has its own region named by its alias. Scope the Backend table and chart queries to that region. Loading and empty messages use status. Collection failures use alert.
 
 ## [3D tests](mesh.md)
 

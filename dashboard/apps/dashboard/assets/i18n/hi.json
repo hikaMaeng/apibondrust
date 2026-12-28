@@ -9,7 +9,7 @@
   "ops.statistics.hour.button": "पिछला घंटा",
   "ops.statistics.day.button": "पिछले 24 घंटे",
   "ops.statistics.period.label": "समय अवधि",
-  "ops.statistics.model.label": "मॉडल",
+  "routes.tab.other.text": "अन्य",
   "ops.statistics.backend.text": "बैकएंड",
   "ops.statistics.unknown.text": "अज्ञात बैकएंड",
   "ops.statistics.requests.text": "अनुरोध",

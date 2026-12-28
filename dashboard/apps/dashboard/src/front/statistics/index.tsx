@@ -1,7 +1,8 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import type { ModelTelemetry, TelemetryPoint } from "dashboard_domain/common";
-import { telemetryModel } from "dashboard_domain/front";
+import { groupStatistics, statusModel, telemetryModel } from "dashboard_domain/front";
 import { Button } from "../components/ui/button";
+import { ModelTabs } from "../model-tabs";
 import { language, t } from "../i18n";
 import { RSC } from "./resource";
 import "./styles.css";
@@ -62,11 +63,12 @@ function Chart({ label, points, field, format }: {
 }
 
 function ModelDetail({ model, period }: { model: ModelTelemetry; period: "hour" | "day" }) {
+  const title = useId();
   const { summary, points, backends } = model[period];
   const healthy = summary.successRate == null ? undefined : summary.successRate >= 0.99;
-  return <section className="statistics-detail" aria-labelledby="statistics-model-title">
+  return <section className="statistics-detail" aria-labelledby={title}>
     <div className="statistics-model-heading">
-      <h2 id="statistics-model-title">{model.model}</h2>
+      <h2 id={title}>{model.model}</h2>
       <span data-healthy={healthy}>{t[RSC.OPS_STATISTICS_SUCCESS_TEXT]} {value(summary.successRate, percent)}</span>
     </div>
     <dl className="statistics-metrics">
@@ -83,10 +85,10 @@ function ModelDetail({ model, period }: { model: ModelTelemetry; period: "hour" 
       <span>{t[RSC.OPS_STATISTICS_CANCELLED_TEXT]} <strong>{integer.format(summary.cancelled)}</strong></span>
       <span>{t[RSC.OPS_STATISTICS_COVERAGE_TEXT]} <strong>{integer.format(summary.tokenSamples)} / {integer.format(summary.successes)}</strong></span>
     </div>
-    <div className="statistics-charts">
+    {summary.requests > 0 && <div className="statistics-charts">
       <Chart label={t[RSC.OPS_STATISTICS_SPEED_TEXT]} points={points} field="outputRate" format={decimal} />
       <Chart label={t[RSC.OPS_STATISTICS_FIRSTTREND_TEXT]} points={points} field="firstP50" format={millis} />
-    </div>
+    </div>}
     <figure className="statistics-history">
       <figcaption>{t[RSC.OPS_STATISTICS_HISTORY_TEXT]} <strong>{value(model.historySuccessRate, percent)}</strong></figcaption>
       <ol aria-label={t[RSC.OPS_STATISTICS_HISTORY_TEXT]}>
@@ -116,44 +118,63 @@ function ModelDetail({ model, period }: { model: ModelTelemetry; period: "hour" 
         </tr>)}</tbody>
       </table>
     </div>}
-    <p className="statistics-note">{t[RSC.OPS_STATISTICS_MEASUREMENT_MESSAGE]}</p>
   </section>;
 }
 
 export function Statistics() {
+  const title = useId();
   const state = useSyncExternalStore(telemetryModel.subscribe, telemetryModel.read);
+  const status = useSyncExternalStore(statusModel.subscribe, statusModel.read);
   const [period, setPeriod] = useState<"hour" | "day">("hour");
-  const [selected, setSelected] = useState("");
   useEffect(() => {
-    void telemetryModel.refresh();
-    const timer = window.setInterval(() => void telemetryModel.refresh(), 15_000);
+    function refresh() {
+      void telemetryModel.refresh();
+      void statusModel.refresh();
+    }
+    refresh();
+    const timer = window.setInterval(refresh, 15_000);
     return () => window.clearInterval(timer);
   }, []);
   const models = state.data?.models ?? [];
-  const model = models.find(item => item.model === selected) ?? models[0];
+  const routes = status.data?.modelRoutes;
   const lastPoll = state.data?.lastPoll;
+  const unavailable = state.error || state.data?.available === false;
+
+  function list(items: ModelTelemetry[]) {
+    return <div className="statistics-list">
+      {items.map(model => <ModelDetail key={model.model} model={model} period={period} />)}
+      <p className="statistics-note">{t[RSC.OPS_STATISTICS_MEASUREMENT_MESSAGE]}</p>
+    </div>;
+  }
+
+  let content;
+  if (!state.data || status.pending) {
+    if (!unavailable) content = <p className="statistics-feedback" role="status">{t[RSC.OPS_STATISTICS_LOADING_STATUS]}</p>;
+  } else if (!models.length) {
+    if (!unavailable) content = <p className="statistics-feedback" role="status">{t[RSC.OPS_STATISTICS_EMPTY_MESSAGE]}</p>;
+  } else if (!routes || routes.state === "unavailable" || !routes.models.some(route => route.apis.length)) {
+    content = <>
+      <p className="notice" role="status">{t[RSC.ROUTES_STATE_UNAVAILABLE_MESSAGE]}</p>
+      {list(models)}
+    </>;
+  } else {
+    const groups = groupStatistics(models, routes);
+    content = <ModelTabs page="statistics" labelledBy={title} showOther={groups.other.length > 0}>
+      {id => groups[id].length ? list(groups[id]) : <p className="notice" role="status">{t[RSC.ROUTES_STATE_EMPTY_MESSAGE]}</p>}
+    </ModelTabs>;
+  }
+
   return <div className="surface statistics">
     <div className="page-heading">
-      <div><h1>{t[RSC.OPS_STATISTICS_TITLE_TEXT]}</h1>
+      <div><h1 id={title}>{t[RSC.OPS_STATISTICS_TITLE_TEXT]}</h1>
         {lastPoll != null && <p>{t[RSC.OPS_STATISTICS_UPDATED_TEXT]} <time dateTime={new Date(lastPoll).toISOString()}>{collectionClock.format(lastPoll)}</time></p>}
       </div>
-      {model && <div className="statistics-period" role="group" aria-label={t[RSC.OPS_STATISTICS_PERIOD_LABEL]}>
+      {models.length > 0 && <div className="statistics-period" role="group" aria-label={t[RSC.OPS_STATISTICS_PERIOD_LABEL]}>
         <Button variant="outline" aria-pressed={period === "hour"} onClick={() => setPeriod("hour")}>{t[RSC.OPS_STATISTICS_HOUR_BUTTON]}</Button>
         <Button variant="outline" aria-pressed={period === "day"} onClick={() => setPeriod("day")}>{t[RSC.OPS_STATISTICS_DAY_BUTTON]}</Button>
       </div>}
     </div>
-    {state.error || state.data?.available === false
-      ? <p className="statistics-feedback" role="alert">{t[RSC.OPS_STATISTICS_UNAVAILABLE_ALERT]}</p>
-      : !state.data ? <p className="statistics-feedback" role="status">{t[RSC.OPS_STATISTICS_LOADING_STATUS]}</p>
-        : !model && <p className="statistics-feedback" role="status">{t[RSC.OPS_STATISTICS_EMPTY_MESSAGE]}</p>}
-    {model && <>
-      <div className="statistics-controls">
-        <label htmlFor="statistics-model">{t[RSC.OPS_STATISTICS_MODEL_LABEL]}</label>
-        <select id="statistics-model" value={model.model} onChange={event => setSelected(event.target.value)}>
-          {models.map(item => <option key={item.model}>{item.model}</option>)}
-        </select>
-      </div>
-      <ModelDetail model={model} period={period} />
-    </>}
+    {unavailable && <p className="statistics-feedback" role="alert">{t[RSC.OPS_STATISTICS_UNAVAILABLE_ALERT]}</p>}
+    {content}
   </div>;
 }

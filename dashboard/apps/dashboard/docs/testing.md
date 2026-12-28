@@ -55,7 +55,8 @@ For [backend management](../src/front/settings/backends/index.tsx#L10), open
 [Constraints](constraints.md#front-end). Use a fixture for settings saves.
 Verify that the submitted revision and model bindings match the snapshot, that
 only the selected backend changes, and that linked backends cannot be deleted.
-For model statistics, use the Statistics link, the Model selector, and the Last hour and Last 24 hours buttons. Assert the model heading, the Backend table, and the empty or unavailable state by role and accessible name. Use an isolated gateway fixture and an isolated dashboard database.
+
+For [model statistics](model-statistics.md#screen), use an isolated fixture with two LLM aliases and one embedding alias. Open Statistics and check both LLM regions in the active tabpanel. Select Last 24 hours and use ArrowRight to open Embeddings. Verify that the period stays selected and only the embedding alias appears. Check the empty status and collection alert separately.
 
 ## [Mesh checks](mesh.md)
 

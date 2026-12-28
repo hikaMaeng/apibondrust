@@ -1,11 +1,10 @@
-.statistics-period, .statistics-controls, .statistics-counts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.statistics-period, .statistics-counts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .statistics-period [aria-pressed="true"] { border-color: var(--focus); background: var(--selected); }
-.statistics-controls { margin-block-end: 12px; color: var(--muted); gap: 12px; }
-.statistics-controls select { max-inline-size: 100%; min-inline-size: min(240px, 100%); padding: 7px 10px; background: var(--raised); border: 1px solid var(--control-border); border-radius: var(--radius-control); color: var(--text); }
+.statistics-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .statistics-detail, .statistics-feedback { padding: clamp(14px, 3vw, 24px); border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface); }
 .statistics-feedback { margin-block-end: 12px; }
 .statistics-feedback[role="alert"] { color: var(--danger-text); }
-.statistics-model-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.statistics-model-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
 .statistics-model-heading h2 { font-size: 20px; overflow-wrap: anywhere; }
 .statistics-model-heading [data-healthy="true"] { color: var(--success-text); }
 .statistics-model-heading [data-healthy="false"] { color: var(--danger-text); }
@@ -28,7 +27,8 @@
 .statistics-chart-scale { flex-direction: column; padding-block: 4px; }
 .statistics-chart-times { direction: ltr; padding-inline-start: 34px; }
 .statistics-chart p { color: var(--muted); }
-.statistics-history { margin: 0 0 18px; }
+.statistics-history { margin: 18px 0 0; }
+.statistics-detail .table-scroll { margin-block-start: 18px; }
 .statistics-history figcaption { display: flex; justify-content: space-between; gap: 8px; }
 .statistics-history ol { display: grid; grid-template-columns: repeat(30, minmax(0, 1fr)); gap: 3px; list-style: none; margin: 0; padding: 0; }
 .statistics-history li { block-size: 16px; border-radius: 3px; background: var(--line); }
@@ -36,4 +36,3 @@
 .statistics-history [data-state="degraded"] { background: #d9ab66; }
 .statistics-history [data-state="failed"] { background: #e78e87; }
 .statistics-history-dates { margin-block-start: 4px; }
-.statistics-note { margin-block-start: 12px; }

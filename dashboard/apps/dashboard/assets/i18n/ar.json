@@ -9,7 +9,7 @@
   "ops.statistics.hour.button": "آخر ساعة",
   "ops.statistics.day.button": "آخر 24 ساعة",
   "ops.statistics.period.label": "الفترة الزمنية",
-  "ops.statistics.model.label": "النموذج",
+  "routes.tab.other.text": "أخرى",
   "ops.statistics.backend.text": "الخادم الخلفي",
   "ops.statistics.unknown.text": "خادم خلفي غير معروف",
   "ops.statistics.requests.text": "الطلبات",

@@ -19,4 +19,6 @@ Requests enter the statistics once Apibond validates a configured model alias on
 
 ## Screen
 
-The [Statistics view](../src/front/statistics/index.tsx) shows the selected model, period charts, backend breakdown, and UTC daily success. The last collection time includes seconds, and output rates use two decimal places. Empty periods have gaps in the charts.
+The [Statistics view](../src/front/statistics/index.tsx#Statistics) uses the same [category tabs](../src/front/model-tabs/index.tsx#ModelTabs) as Overview. Open `#statistics` for LLM or `#statistics/embedding` for embeddings. Each tab lists every matching model with recorded traffic. The period buttons apply to the whole list. Models with no requests in that period retain their 30-day history.
+
+[groupStatistics](../../../packages/dashboard_domain/src/front/model/categories/index.ts#groupStatistics) matches recorded aliases to the current routing snapshot. The LLM tab includes `auto`. Other holds historical aliases with no matching category. If the dashboard cannot read any route types, it shows all records together with a notice.
