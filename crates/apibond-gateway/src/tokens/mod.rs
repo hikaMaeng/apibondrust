@@ -248,7 +248,8 @@ fn lan_client(request: &mut Request, proof: Option<&Scope>, via_proxy: bool) -> 
             IpAddr::V4(v4) => hmac::sign(&key, &v4.octets()),
             IpAddr::V6(v6) => hmac::sign(&key, &v6.octets()),
         };
-        if !peer.is_loopback() || hex(tag.as_ref().try_into().unwrap()).as_bytes().ct_eq(signature.as_bytes()).unwrap_u8() != 1 {
+        let trusted = peer.is_loopback() || request.extensions().get::<crate::ingress::ProxyPeer>().is_some();
+        if !trusted || hex(tag.as_ref().try_into().unwrap()).as_bytes().ct_eq(signature.as_bytes()).unwrap_u8() != 1 {
             return false;
         }
         ip.to_canonical()
@@ -411,6 +412,19 @@ mod tests {
         }
         let key = hmac::Key::new(hmac::HMAC_SHA256, &store.lan_proof.unwrap());
         let signature = hex(hmac::sign(&key, &[192, 168, 0, 20]).as_ref().try_into().unwrap());
+        for (ip, allowed) in [("192.168.0.20", true), ("192.168.0.21", false), ("203.0.113.4", false)] {
+            let mut req = Request::builder()
+                .extension(ConnectInfo("192.168.0.6:45000".parse::<SocketAddr>().unwrap()))
+                .extension(crate::ingress::ProxyPeer)
+                .header("host", "api.example")
+                .header("x-apibond-domain", "1")
+                .header("x-apibond-peer", ip)
+                .header("x-apibond-lan-proof", &signature)
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(store.authenticate(&mut req, |_| panic!()).is_ok(), allowed);
+            assert!(!req.headers().contains_key("x-apibond-lan-proof"));
+        }
         for (peer, ip, allowed) in [("127.0.0.1:40", "192.168.0.20", true), ("127.0.0.1:40", "192.168.0.21", false), ("10.0.0.1:40", "192.168.0.20", false)] {
             let mut req = Request::builder()
                 .header("host", "api.example")

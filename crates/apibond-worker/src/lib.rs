@@ -78,7 +78,8 @@ impl ApibondWorker {
         let credential = credential.into();
         let client = http_client(config)?;
         let events = config.events.clone();
-        let parts = Arc::new(PartStore::new(&events.parts_dir, Duration::from_secs(events.series_keep_secs)));
+        let parts = Arc::new(PartStore::with_budget(&events.parts_dir, Duration::from_secs(events.series_keep_secs), events.part_memory_bytes));
+        parts.start_sweeper();
         let (cancels, cancel_task) = CancelBook::watch(connector.clone(), servers, credential.clone());
         let slots = routing.call_slots;
         let replies = replies::Replies::new(connector.clone(), servers, credential.clone(), events.clone());

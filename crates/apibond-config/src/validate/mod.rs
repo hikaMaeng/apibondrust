@@ -62,6 +62,18 @@ impl Config {
         if self.runtime.worker_threads == Some(0) || self.runtime.threads() > 512 {
             return Err("runtime.worker_threads must be 1..512 or null".into());
         }
+        if let Some(ingress) = self.runtime.signed_ingress {
+            let address = ingress.listen;
+            if address.port() == 0
+                || address.port() == self.listen.port()
+                || address.ip().is_unspecified()
+                || address.ip().is_multicast()
+                || ingress.proxy_ip.is_unspecified()
+                || ingress.proxy_ip.is_multicast()
+            {
+                return Err("runtime.signed_ingress requires a dedicated port and specific listener and proxy IPs".into());
+            }
+        }
         if let InboundAuth::Keys { key_envs } = &self.inbound_auth {
             if key_envs.is_empty() {
                 return Err("inbound_auth.keys requires key_envs".into());

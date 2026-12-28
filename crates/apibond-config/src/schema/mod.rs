@@ -39,6 +39,16 @@ pub enum InboundAuth {
 #[serde(default, deny_unknown_fields)]
 pub struct Runtime {
     pub worker_threads: Option<usize>,
+    /// Optional second gateway listener reserved for the signing reverse proxy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signed_ingress: Option<SignedIngress>,
+}
+
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignedIngress {
+    pub listen: SocketAddr,
+    pub proxy_ip: std::net::IpAddr,
 }
 
 impl Runtime {
@@ -194,6 +204,8 @@ pub struct Events {
     pub fragment_bytes: usize,
     /// Worker: where parts are stored until their call consumes them.
     pub parts_dir: String,
+    /// Single-worker deployments only. Zero keeps the shared file store.
+    pub part_memory_bytes: usize,
     /// Worker: a series untouched this long is removed when a new series starts.
     pub series_keep_secs: u64,
     /// Worker: calls run at once. `None`: the sum of the backends' capacities.
@@ -222,6 +234,7 @@ impl Default for Events {
             inline_response_bytes: 1024 * 1024,
             fragment_bytes: 1024 * 1024,
             parts_dir: "work/parts".into(),
+            part_memory_bytes: 0,
             series_keep_secs: 600,
             slots: None,
             part_slots: 16,

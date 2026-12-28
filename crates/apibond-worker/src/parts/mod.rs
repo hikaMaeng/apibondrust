@@ -1,16 +1,16 @@
-//! The part store: the pieces of a large request body (a chunk series) kept
-//! on the local file system until the call that needs them consumes them.
+//! A single worker can keep a bounded set of series in memory. If it cannot
+//! reserve a whole series, all its parts go to disk. With no memory budget
+//! workers sharing a local directory can claim different parts of a series.
 //!
-//! * **Storing a part** (any worker slot, any order, duplicates allowed):
+//! * **Spilling a part** (any worker slot, any order, duplicates allowed):
 //!   write `<index>.tmp-<n>`, rename to `<index>.part` (a re-stored part
 //!   replaces itself with the same bytes). Then, if every part is there with
 //!   the announced total length, create `complete` **exclusively**: exactly
 //!   one storer wins and wakes the calls waiting for that series.
-//! * **Waiting** ([`PartStore::wait`]): a call whose body is a series waits
-//!   for `complete` — an in-process wake-up, not a poll — until its deadline.
-//! * **Cleanup** (plan D4, no timer): a call removes its series once relayed;
-//!   when a part opens a new series, series directories untouched for
-//!   `series_keep_secs` are removed (calls that never came).
+//! * **Waiting** ([`PartStore::wait`]): local completion wakes the call. A
+//!   file waiter also checks for completion by another worker.
+//! * **Cleanup**: cancellation and consumption retire a series. The worker
+//!   sweeps abandoned bodies even when another request never arrives.
 //!
 //! The store is one directory on one machine: several worker processes may
 //! share it only on a local disk (exclusive create is not atomic on every
@@ -21,8 +21,11 @@
 //! | series directory | series id | `parts_dir` | first part ~ its call relayed, or `series_keep_secs` idle | series in flight | the call ([`PartStore::remove`]), the sweep at a new series |
 //! | waiters | series id → wake-up | worker | a call waits ~ the series is removed | calls waiting (≤ call slots) | [`PartStore::remove`] |
 
-use apibond_wire::PartHead;
+mod memory;
+
+use apibond_wire::{PartHead, part::valid_series};
 use bytes::Bytes;
+use memory::{Cache, Lookup};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::io;
@@ -39,18 +42,92 @@ pub struct PartStore {
     keep: Duration,
     waiters: Mutex<HashMap<String, Arc<Notify>>>,
     temp: AtomicU64,
+    cache: Mutex<Cache>,
+    budget: usize,
+    memory_series: AtomicU64,
+    file_series: AtomicU64,
 }
 
-/// A complete series: its part files in order and their lengths.
+#[derive(serde::Serialize)]
+pub struct Stats {
+    pub budget_bytes: usize,
+    pub reserved_bytes: usize,
+    pub memory_series: u64,
+    pub file_series: u64,
+}
+
+pub(crate) struct Pin<'a> {
+    store: &'a PartStore,
+    id: &'a str,
+    wake: Arc<Notify>,
+}
+
+impl Drop for Pin<'_> {
+    fn drop(&mut self) {
+        let mut waiters = self.store.waiters.lock();
+        if Arc::strong_count(&self.wake) == 2 && waiters.get(self.id).is_some_and(|w| Arc::ptr_eq(&self.wake, w)) {
+            waiters.remove(self.id);
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Part {
+    File(PathBuf),
+    Memory(Bytes),
+}
+
+/// A complete series in index order.
 #[derive(Debug, Clone)]
 pub struct Series {
-    pub parts: Vec<(PathBuf, u64)>,
+    pub parts: Vec<(Part, u64)>,
     pub len: u64,
 }
 
 impl PartStore {
     pub fn new(root: impl Into<PathBuf>, keep: Duration) -> Self {
-        PartStore { root: root.into(), keep, waiters: Mutex::default(), temp: AtomicU64::new(0) }
+        Self::with_budget(root, keep, 0)
+    }
+
+    pub fn with_budget(root: impl Into<PathBuf>, keep: Duration, bytes: usize) -> Self {
+        PartStore {
+            root: root.into(),
+            keep,
+            waiters: Mutex::default(),
+            temp: AtomicU64::new(0),
+            cache: Mutex::new(Cache::new(bytes, keep)),
+            budget: bytes,
+            memory_series: AtomicU64::new(0),
+            file_series: AtomicU64::new(0),
+        }
+    }
+
+    pub fn reserved_bytes(&self) -> usize {
+        self.budget - self.cache.lock().available()
+    }
+
+    /// Series counters include only fully checked bodies handed to a relay.
+    pub fn stats(&self) -> Stats {
+        Stats { budget_bytes: self.budget, reserved_bytes: self.reserved_bytes(), memory_series: self.memory_series.load(Ordering::Relaxed), file_series: self.file_series.load(Ordering::Relaxed) }
+    }
+
+    pub(crate) fn pin<'a>(&'a self, id: &'a str) -> Pin<'a> {
+        let wake = self.waiters.lock().entry(id.to_owned()).or_insert_with(|| Arc::new(Notify::new())).clone();
+        Pin { store: self, id, wake }
+    }
+
+    pub(crate) fn start_sweeper(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let interval = self.keep.min(Duration::from_secs(30));
+        tokio::spawn(async move {
+            loop {
+                let Some(store) = weak.upgrade() else { break };
+                store.cache.lock().expire(|id| store.waiters.lock().contains_key(id));
+                store.sweep("").await;
+                drop(store);
+                tokio::time::sleep(interval).await;
+            }
+        });
     }
 
     fn dir(&self, series: &str) -> PathBuf {
@@ -59,13 +136,77 @@ impl PartStore {
 
     /// Stores one part. Returns whether this store completed the series.
     pub async fn put(&self, head: &PartHead, bytes: &Bytes) -> io::Result<bool> {
+        valid_series(&head.series).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+        if head.is_abort(bytes) {
+            let local = self.cache.lock().remember_abort(&head.series);
+            if !local {
+                tokio::fs::create_dir_all(&self.root).await?;
+                tokio::fs::write(self.abort_marker(&head.series), []).await?;
+                self.cache.lock().marker_published();
+            }
+            self.remove(&head.series).await;
+            return Ok(false);
+        }
+        if head.index >= head.count || head.count as u64 > head.total || bytes.is_empty() || bytes.len() as u64 > head.total {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid part dimensions"));
+        }
+        // A restarted single worker may still own a partially spilled series.
+        let memory = loop {
+            let probe = self.cache.lock().needs_probe(&head.series);
+            if probe.is_some() && tokio::fs::try_exists(self.abort_marker(&head.series)).await? {
+                return Ok(false);
+            }
+            let resume_spill = probe.is_some() && tokio::fs::try_exists(self.dir(&head.series)).await?;
+            let mut cache = self.cache.lock();
+            // A marker can be published or a live series can be retired while
+            // filesystem metadata is in flight. Recheck before admission.
+            if cache.needs_probe(&head.series) != probe {
+                continue;
+            }
+            break cache.put(head, bytes, resume_spill)?;
+        };
+        if let Some(won) = memory {
+            if won {
+                self.wake(&head.series);
+            }
+            return Ok(won);
+        }
+        let result = self.put_file(head, bytes).await;
+        if self.aborted(&head.series).await? {
+            let _ = tokio::fs::remove_dir_all(self.dir(&head.series)).await;
+            return Ok(false);
+        }
+        result
+    }
+
+    fn abort_marker(&self, id: &str) -> PathBuf {
+        self.root.join(format!("{id}.aborted"))
+    }
+
+    async fn aborted(&self, id: &str) -> io::Result<bool> {
+        if self.cache.lock().retired(id) {
+            return Ok(true);
+        }
+        tokio::fs::try_exists(self.abort_marker(id)).await
+    }
+
+    fn wake(&self, id: &str) {
+        if let Some(wake) = self.waiters.lock().get(id) {
+            wake.notify_waiters();
+        }
+    }
+
+    async fn put_file(&self, head: &PartHead, bytes: &Bytes) -> io::Result<bool> {
+        if self.aborted(&head.series).await? {
+            return Ok(false);
+        }
         let dir = self.dir(&head.series);
         if !tokio::fs::try_exists(&dir).await? {
             tokio::fs::create_dir_all(&dir).await?;
             self.sweep(&head.series).await;
         }
         let n = self.temp.fetch_add(1, Ordering::Relaxed);
-        let temp = dir.join(format!("{}.tmp-{n}", head.index));
+        let temp = dir.join(format!("{}.tmp-{}-{n}", head.index, std::process::id()));
         tokio::fs::write(&temp, bytes).await?;
         tokio::fs::rename(&temp, dir.join(format!("{}.part", head.index))).await?;
         let Some(series) = Self::scan(&dir, head.count).await? else { return Ok(false) };
@@ -78,52 +219,75 @@ impl PartStore {
             Err(error) => return Err(error),
         };
         if won {
-            let waiter = self.waiters.lock().get(&head.series).cloned();
-            if let Some(waiter) = waiter {
-                waiter.notify_waiters();
-            }
+            self.wake(&head.series);
         }
         Ok(won)
     }
 
     /// Waits until series `id` of `count` parts and `len` bytes is complete, or `deadline`.
     pub async fn wait(&self, id: &str, count: u32, len: u64, deadline: Instant) -> Result<Series, String> {
+        valid_series(id).map_err(|e| e.to_string())?;
+        if count == 0 {
+            return Err("empty body series".into());
+        }
         let dir = self.dir(id);
-        let wake = self.waiters.lock().entry(id.to_owned()).or_insert_with(|| Arc::new(Notify::new())).clone();
+        let pin = self.pin(id);
         loop {
-            let notified = wake.notified();
+            let notified = pin.wake.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if tokio::fs::try_exists(dir.join(COMPLETE)).await.unwrap_or(false) {
+            let disk = match self.cache.lock().lookup(id, count, len)? {
+                Lookup::Complete(series) => {
+                    self.memory_series.fetch_add(1, Ordering::Relaxed);
+                    return Ok(series);
+                }
+                Lookup::Pending => false,
+                Lookup::Disk => true,
+            };
+            if disk && self.aborted(id).await.map_err(|e| e.to_string())? {
+                return Err("body series aborted".into());
+            }
+            if disk && tokio::fs::try_exists(dir.join(COMPLETE)).await.unwrap_or(false) {
                 let series = Self::scan(&dir, count).await.map_err(|e| format!("cannot read the body's parts: {e}"))?.ok_or("the body's parts are incomplete")?;
                 if series.len != len {
                     return Err(format!("the body's parts hold {} bytes, the call announced {len}", series.len));
                 }
+                self.file_series.fetch_add(1, Ordering::Relaxed);
                 return Ok(series);
             }
             let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() || tokio::time::timeout(left, notified).await.is_err() {
+            if left.is_zero() {
                 return Err("the request body's parts did not all arrive before the call deadline".into());
             }
+            let interval = if self.budget == 0 { left.min(Duration::from_millis(50)) } else { left };
+            let _ = tokio::time::timeout(interval, notified).await;
         }
     }
 
     /// Removes a consumed (or abandoned) series.
     pub async fn remove(&self, id: &str) {
-        self.waiters.lock().remove(id);
-        let _ = tokio::fs::remove_dir_all(self.dir(id)).await;
+        if valid_series(id).is_err() {
+            return;
+        }
+        let disk = self.cache.lock().retire(id);
+        if let Some(wake) = self.waiters.lock().remove(id) {
+            wake.notify_waiters();
+        }
+        if disk {
+            let _ = tokio::fs::remove_dir_all(self.dir(id)).await;
+        }
     }
 
     /// The part files of `dir` if all `count` are there.
     async fn scan(dir: &Path, count: u32) -> io::Result<Option<Series>> {
-        let mut parts = Vec::with_capacity(count as usize);
+        let mut parts = Vec::new();
         let mut len = 0u64;
         for index in 0..count {
             let path = dir.join(format!("{index}.part"));
             match tokio::fs::metadata(&path).await {
                 Ok(meta) => {
                     len += meta.len();
-                    parts.push((path, meta.len()));
+                    parts.push((Part::File(path), meta.len()));
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
                 Err(error) => return Err(error),
@@ -137,11 +301,15 @@ impl PartStore {
         let Ok(mut entries) = tokio::fs::read_dir(&self.root).await else { return };
         let now = SystemTime::now();
         while let Ok(Some(entry)) = entries.next_entry().await {
-            if entry.file_name().to_str() == Some(current) {
+            let name = entry.file_name();
+            let Some(id) = name.to_str() else { continue };
+            if id == current || self.waiters.lock().contains_key(id) {
                 continue;
             }
             let stale = entry.metadata().await.ok().and_then(|meta| meta.modified().ok()).and_then(|modified| now.duration_since(modified).ok()).is_some_and(|age| age > self.keep);
-            if stale {
+            if stale && id.strip_suffix(".aborted").is_some_and(|s| valid_series(s).is_ok()) {
+                let _ = tokio::fs::remove_file(entry.path()).await;
+            } else if stale && valid_series(id).is_ok() {
                 let _ = tokio::fs::remove_dir_all(entry.path()).await;
             }
         }

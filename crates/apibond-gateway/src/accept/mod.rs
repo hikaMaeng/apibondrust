@@ -1,6 +1,6 @@
 //! Accepting request bodies.
 //!
-//! * **Inspected JSON** ([`collect_json`], the original): bounded by
+//! * **Inspected JSON** ([`collect_json`] or [`collect_known`]): bounded by
 //!   `max_json_bytes`, admitted against the buffered-JSON budget before a
 //!   byte is read, with the JSON idle timeout between reads.
 //! * **Everything else** ([`read_other`]): bounded by `max_upload_bytes`
@@ -8,17 +8,22 @@
 //! * **Large bodies become a part series** ([`Parts`]): a body larger than
 //!   `events.inline_body_bytes` is cut into `events.part_bytes` parts, each a
 //!   claimable event, registered before the call. When the length is known
-//!   up front (`Content-Length`) parts go out as they fill, so an upload is
-//!   never held whole in the gateway.
+//!   up front (`Content-Length`), uploads need only a tail buffer. Inspected
+//!   JSON retains the bytes for validation until the CALL can be registered.
+
+mod inspected;
+mod series;
 
 use crate::errors::{ApiError, failure};
 use apibond_wire::PartHead;
 use apibond_wire::names::PART;
-use axum::body::Body;
+use axum::body::{Body, BodyDataStream};
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
+pub(crate) use inspected::collect_known;
 use ruvent_client::producer::Producer;
 use ruvent_contract::Envelope;
+pub use series::Pending;
 use std::time::Duration;
 
 /// The original's piece size for buffered JSON.
@@ -27,7 +32,16 @@ pub const QUANTUM: usize = 64 * 1024;
 /// Where an accepted body went.
 pub enum Accepted {
     Inline(Bytes),
-    Series { id: String, count: u32, len: u64 },
+    Series(Pending),
+}
+
+async fn next_frame(input: &mut BodyDataStream, idle_ms: Option<u64>) -> Result<Option<Bytes>, ApiError> {
+    let next = if let Some(ms) = idle_ms {
+        tokio::time::timeout(Duration::from_millis(ms), input.next()).await.map_err(|_| failure(408, "JSON request body idle timeout elapsed"))?
+    } else {
+        input.next().await
+    };
+    next.transpose().map_err(|_| failure(400, "request body read failed"))
 }
 
 pub async fn collect_json(body: Body, limit: usize, idle_ms: Option<u64>) -> Result<(Vec<Bytes>, usize), ApiError> {
@@ -36,14 +50,7 @@ pub async fn collect_json(body: Body, limit: usize, idle_ms: Option<u64>) -> Res
     let mut small = BytesMut::new();
     let mut total = 0usize;
     let mut reads = 0usize;
-    loop {
-        let next = if let Some(ms) = idle_ms {
-            tokio::time::timeout(Duration::from_millis(ms), input.next()).await.map_err(|_| failure(408, "JSON request body idle timeout elapsed"))?
-        } else {
-            input.next().await
-        };
-        let Some(chunk) = next else { break };
-        let mut chunk = chunk.map_err(|_| failure(400, "request body read failed"))?;
+    while let Some(mut chunk) = next_frame(&mut input, idle_ms).await? {
         total = total.checked_add(chunk.len()).ok_or_else(|| failure(413, "request body length overflow"))?;
         if total > limit {
             return Err(failure(413, "JSON request exceeds byte limit"));
@@ -84,8 +91,7 @@ pub fn assemble(mut pieces: Vec<Bytes>, total: usize) -> Bytes {
 /// Registers the parts of one series.
 pub struct Parts<'a> {
     pub producer: &'a Producer,
-    pub inline_max: usize,
-    pub part_bytes: usize,
+    pub events: &'a apibond_config::Events,
 }
 
 impl Parts<'_> {
@@ -95,63 +101,71 @@ impl Parts<'_> {
         ruvent_contract::Channel::new().to_string()
     }
 
-    async fn send(&self, head: &PartHead, bytes: &[u8]) -> Result<(), ApiError> {
+    async fn publish(producer: &Producer, head: &PartHead, bytes: &[u8]) -> Result<(), ApiError> {
         let channel = head.series.parse::<ruvent_contract::Channel>().map_err(|_| failure(500, "a series id is its channel"))?;
         let event = Envelope::claimable(channel, PART, head.encode(bytes));
-        self.producer.send(event).await.map(|_| ()).map_err(|e| failure(503, format!("event servers refused the request body: {e}")))
+        producer.send(event).await.map(|_| ()).map_err(|e| failure(503, format!("event servers refused the request body: {e}")))
     }
 
     /// A body already in memory: inline, or cut into parts.
     pub async fn place(&self, data: Bytes) -> Result<Accepted, ApiError> {
-        if data.len() <= self.inline_max {
+        if data.len() <= self.events.inline_body_bytes {
             return Ok(Accepted::Inline(data));
         }
-        let id = Self::new_series();
-        let ranges = PartHead::cut(data.len(), self.part_bytes);
-        let count = u32::try_from(ranges.len()).map_err(|_| failure(413, "too many parts"))?;
-        for (index, range) in ranges.into_iter().enumerate() {
-            let head = PartHead { series: id.clone(), index: index as u32, count, total: data.len() as u64 };
-            self.send(&head, &data[range]).await?;
-        }
-        Ok(Accepted::Series { id, count, len: data.len() as u64 })
+        Pending::new(self, data.len())?.finish(&data).await
     }
 
-    /// A body not inspected: read within `limit`; with a known length above
-    /// the inline size, parts go out while reading.
+    /// A body not inspected: with a known length above the inline size,
+    /// publish full parts while reading and keep only an incomplete tail.
     pub async fn read_other(&self, body: Body, limit: usize, content_length: Option<usize>) -> Result<Accepted, ApiError> {
         let mut input = body.into_data_stream();
-        let streaming = content_length.filter(|n| *n > self.inline_max);
+        let mut streaming = content_length.filter(|n| *n > self.events.inline_body_bytes).map(|len| Pending::new(self, len)).transpose()?;
+        let part_bytes = self.events.part_bytes;
         let mut buffer = BytesMut::new();
         let mut seen = 0usize;
-        let (id, count) = match streaming {
-            Some(len) => (Self::new_series(), u32::try_from(len.div_ceil(self.part_bytes)).map_err(|_| failure(413, "too many parts"))?),
-            None => (String::new(), 0),
-        };
-        let mut index = 0u32;
-        while let Some(chunk) = input.next().await {
-            let chunk = chunk.map_err(|_| failure(400, "request body read failed"))?;
+        loop {
+            // Once a raw part leaves the gateway it cannot be replayed.
+            // Do not register a CALL if its worker could have expired it.
+            let next = match streaming.as_ref().and_then(Pending::remaining) {
+                Some(left) if left.is_zero() => return Err(Pending::expired()),
+                Some(left) => tokio::time::timeout(left, input.next()).await.map_err(|_| Pending::expired())?,
+                None => input.next().await,
+            };
+            let Some(chunk) = next else { break };
+            let mut chunk = chunk.map_err(|_| failure(400, "request body read failed"))?;
             seen = seen.checked_add(chunk.len()).ok_or_else(|| failure(413, "upload size overflow"))?;
             if seen > limit {
                 return Err(failure(413, "streaming request exceeds byte limit"));
             }
-            buffer.extend_from_slice(&chunk);
-            if let Some(len) = streaming {
-                while buffer.len() >= self.part_bytes {
-                    let part = buffer.split_to(self.part_bytes);
-                    self.send(&PartHead { series: id.clone(), index, count, total: len as u64 }, &part).await?;
-                    index += 1;
+            if content_length.is_some_and(|len| seen > len) {
+                return Err(inspected::length_error());
+            }
+            if let Some(series) = streaming.as_mut() {
+                while !chunk.is_empty() {
+                    if buffer.is_empty() && chunk.len() >= part_bytes {
+                        series.send(&chunk.split_to(part_bytes)).await?;
+                    } else {
+                        let n = (part_bytes - buffer.len()).min(chunk.len());
+                        buffer.extend_from_slice(&chunk.split_to(n));
+                        if buffer.len() == part_bytes {
+                            series.send(&buffer).await?;
+                            buffer.clear();
+                        }
+                    }
                 }
+            } else {
+                buffer.extend_from_slice(&chunk);
             }
         }
+        if content_length.is_some_and(|len| seen != len) {
+            return Err(inspected::length_error());
+        }
         match streaming {
-            Some(len) => {
-                if seen != len {
-                    return Err(failure(400, "request body length differs from Content-Length"));
+            Some(mut series) => {
+                if !buffer.is_empty() {
+                    series.send(&buffer).await?;
                 }
-                if !buffer.is_empty() || index < count {
-                    self.send(&PartHead { series: id.clone(), index, count, total: len as u64 }, &buffer).await?;
-                }
-                Ok(Accepted::Series { id, count, len: len as u64 })
+                Ok(Accepted::Series(series))
             }
             None => self.place(buffer.freeze()).await,
         }

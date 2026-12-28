@@ -47,6 +47,131 @@ async fn bodies_larger_than_one_event_travel_as_a_part_series() {
     f.wait_idle().await;
 }
 
+async fn staged_fixture(keep: u64) -> Fixture {
+    Fixture::with(|c| {
+        c.events.inline_body_bytes = 1024;
+        c.events.part_bytes = 512;
+        c.events.series_keep_secs = keep;
+        c.events.part_memory_bytes = 64 * 1024 * 1024;
+        c.events.slots = Some(1);
+    })
+    .await
+}
+
+async fn start_partial(f: &Fixture, body: &str) -> tokio::net::TcpStream {
+    start_partial_with_headers(f, body, "").await
+}
+
+async fn start_partial_with_headers(f: &Fixture, body: &str, extra: &str) -> tokio::net::TcpStream {
+    use tokio::io::AsyncWriteExt;
+    let before = f.seen().len();
+    let addr = f.url().strip_prefix("http://").unwrap();
+    let mut socket = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let headers = format!("POST /v1/chat/completions HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+    socket.write_all(headers.as_bytes()).await.unwrap();
+    socket.write_all(&body.as_bytes()[..body.len() - 1]).await.unwrap();
+    support::wait_for(|| f.stack.worker.relay.parts.reserved_bytes() >= body.len()).await;
+    assert_eq!(f.seen().len(), before, "staged data must not invoke the backend");
+    socket
+}
+
+async fn complete_partial(mut socket: tokio::net::TcpStream, last: u8) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    socket.write_all(&[last]).await.unwrap();
+    let mut reply = String::new();
+    tokio::time::timeout(std::time::Duration::from_secs(5), socket.read_to_string(&mut reply)).await.unwrap().unwrap();
+    reply
+}
+
+async fn staged_idle(f: &Fixture) {
+    f.wait_idle().await;
+    support::wait_for(|| f.stack.worker.relay.parts.reserved_bytes() == 0 && f.stack.gateway.pool.stats().active == 0).await;
+    assert_eq!(f.stack.gateway.buffer.available_permits(), f.stack.gateway.config.limits.buffered_json_budget_bytes);
+}
+
+fn large_request() -> String {
+    format!(r#"{{"model":"bonded-model","messages":[{{"role":"user","content":"{}"}}],"stream":true}}"#, "a".repeat(65536))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn staged_parts_arrive_while_reading_but_call_needs_valid_json() {
+    let f = staged_fixture(600).await;
+    let body = large_request();
+    let socket = start_partial(&f, &body).await;
+    let response = complete_partial(socket, b'}').await;
+    assert!(response.starts_with("HTTP/1.1 200") && response.contains("data: [DONE]"));
+    let seen = f.seen();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].body.as_ref(), body.replace("bonded-model", "actual-model").as_bytes());
+    staged_idle(&f).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn invalid_and_disconnected_uploads_release_staged_parts_without_calling() {
+    let f = staged_fixture(600).await;
+    let body = large_request();
+    let socket = start_partial(&f, &body).await;
+    assert!(complete_partial(socket, b']').await.starts_with("HTTP/1.1 400"));
+    staged_idle(&f).await;
+    let socket = start_partial(&f, &body.replace("bonded-model", "missing-model")).await;
+    assert!(complete_partial(socket, b'}').await.starts_with("HTTP/1.1 404"));
+    staged_idle(&f).await;
+    drop(start_partial(&f, &body).await);
+    staged_idle(&f).await;
+    drop(start_partial_with_headers(&f, &body, "x-apibond-model: bonded-model\r\nx-apibond-raw: true\r\n").await);
+    staged_idle(&f).await;
+    assert!(f.seen().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn disconnect_after_registration_retires_an_unclaimed_series() {
+    use tokio::io::AsyncWriteExt;
+    let f = staged_fixture(600).await;
+    let held = f.post("/v1/chat/completions", json!({"model":"bonded-model","stream":true,"mode":"hold"})).send().await.unwrap();
+    assert_eq!(held.status(), 200);
+    let mut waiting = start_partial(&f, &large_request()).await;
+    let gw = &f.stack.gateway;
+    let budget = gw.config.limits.buffered_json_budget_bytes;
+    assert!(gw.buffer.available_permits() < budget);
+    waiting.write_all(b"}").await.unwrap();
+    // The gateway returns its JSON permits only after producer.send(CALL).
+    // The worker's only call slot stays busy until we drop the held response.
+    support::wait_for(|| gw.buffer.available_permits() == budget).await;
+    assert!(f.stack.worker.relay.parts.reserved_bytes() > 0);
+    drop(waiting);
+    support::wait_for(|| f.stack.worker.relay.parts.reserved_bytes() == 0).await;
+    assert_eq!(f.seen().len(), 1);
+    drop(held);
+    staged_idle(&f).await;
+    assert_eq!(f.seen().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unreplayable_upload_fails_before_claim_if_the_series_goes_idle() {
+    use tokio::io::AsyncReadExt;
+    let f = staged_fixture(1).await;
+    let mut socket = start_partial_with_headers(&f, &large_request(), "x-apibond-model: bonded-model\r\nx-apibond-raw: true\r\n").await;
+    let mut header = [0; 12];
+    tokio::time::timeout(std::time::Duration::from_secs(4), socket.read_exact(&mut header)).await.unwrap().unwrap();
+    assert_eq!(&header, b"HTTP/1.1 408");
+    staged_idle(&f).await;
+    assert!(f.seen().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_slow_upload_survives_the_orphan_retention_window() {
+    let f = staged_fixture(1).await;
+    let body = large_request().replace("\"stream\":true", r#""stream":true,"max_tokens":123"#);
+    let socket = start_partial(&f, &body).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let response = complete_partial(socket, b'}').await;
+    assert!(response.starts_with("HTTP/1.1 200") && response.contains("data: [DONE]"));
+    let seen = f.seen();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].body.as_ref(), body.replace("bonded-model", "actual-model").as_bytes());
+    staged_idle(&f).await;
+}
+
 /// Original `raw_opt_in_and_native_errors_and_headers`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn raw_opt_in_and_native_errors_and_headers() {

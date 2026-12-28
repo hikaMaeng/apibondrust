@@ -1,9 +1,8 @@
 //! The upstream request body: the call event's own body, or a stored part
 //! series, with the model rewrite applied while streaming. Nothing is
-//! assembled in memory: series bytes are read from the part files as the
-//! upstream connection takes them.
+//! reassembled: use shared byte slices or read spill files on demand.
 
-use crate::parts::Series;
+use crate::parts::{Part, Series};
 use crate::routing::RouteError;
 use apibond_native::rewrite::{Piece, json_model, planned_len, replace_plan, replace_segments};
 use bytes::Bytes;
@@ -96,10 +95,10 @@ fn from_chunks(chunks: Vec<Bytes>) -> (reqwest::Body, u64) {
     (reqwest::Body::wrap_stream(stream), len)
 }
 
-/// The bytes of `pieces`, reading original ranges from the part files.
+/// The bytes of `pieces`, retaining exact offsets across part boundaries.
 fn series_stream(series: Series, pieces: Vec<Piece>) -> impl futures_util::Stream<Item = io::Result<Bytes>> + Send + 'static {
     async_stream::try_stream! {
-        // Where each part file starts in the whole body.
+        // Where each part starts in the whole body.
         let mut starts = Vec::with_capacity(series.parts.len());
         let mut at = 0u64;
         for (_, len) in &series.parts {
@@ -113,8 +112,18 @@ fn series_stream(series: Series, pieces: Vec<Piece>) -> impl futures_util::Strea
                     let (mut position, end) = (range.start as u64, range.end as u64);
                     while position < end {
                         let index = starts.partition_point(|start| *start <= position) - 1;
-                        let (path, part_len) = &series.parts[index];
+                        let (part, part_len) = &series.parts[index];
                         let part_end = (starts[index] + part_len).min(end);
+                        let path = match part {
+                            Part::File(path) => path,
+                            Part::Memory(data) => {
+                                let from = (position - starts[index]) as usize;
+                                let to = (part_end - starts[index]) as usize;
+                                yield data.slice(from..to);
+                                position = part_end;
+                                continue;
+                            }
+                        };
                         let mut file = tokio::fs::File::open(path).await?;
                         file.seek(io::SeekFrom::Start(position - starts[index])).await?;
                         while position < part_end {
@@ -137,6 +146,38 @@ mod tests {
     use futures_util::StreamExt;
 
     #[tokio::test]
+    async fn memory_rewrites_cross_part_boundaries_and_release_on_cancellation() {
+        use crate::parts::PartStore;
+        use apibond_wire::PartHead;
+        use std::time::{Duration, Instant};
+        let root = std::env::temp_dir().join(format!("apibond-memory-body-{}", std::process::id()));
+        let store = PartStore::with_budget(root, Duration::from_secs(60), 65536);
+        let data = br#"{"model":"bonded-model","messages":[]}"#;
+        let parts: Vec<_> = data.chunks(5).collect();
+        for id in ["stream", "cancel"] {
+            for (index, b) in parts.iter().enumerate().rev() {
+                let head = PartHead { series: id.into(), index: index as u32, count: parts.len() as u32, total: data.len() as u64 };
+                store.put(&head, &Bytes::copy_from_slice(b)).await.unwrap();
+            }
+            let series = store.wait(id, parts.len() as u32, data.len() as u64, Instant::now() + Duration::from_secs(1)).await.unwrap();
+            let pieces = replace_plan(data.len(), Some(9..23), json_model("actual-model"));
+            let mut stream = Box::pin(series_stream(series, pieces));
+            if id == "stream" {
+                let mut built = Vec::new();
+                while let Some(chunk) = stream.next().await {
+                    built.extend_from_slice(&chunk.unwrap());
+                }
+                assert_eq!(built, br#"{"model":"actual-model","messages":[]}"#);
+            } else {
+                assert!(stream.next().await.unwrap().is_ok());
+                assert!(store.reserved_bytes() > 0);
+            }
+            drop(stream);
+            assert_eq!(store.reserved_bytes(), 0);
+        }
+    }
+
+    #[tokio::test]
     async fn a_series_body_with_a_rewrite_equals_the_in_memory_one() {
         let dir = std::env::temp_dir().join(format!("apibond-body-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -146,7 +187,7 @@ mod tests {
         for (index, chunk) in body.as_bytes().chunks(70_001).enumerate() {
             let path = dir.join(format!("{index}.part"));
             std::fs::write(&path, chunk).unwrap();
-            parts.push((path, chunk.len() as u64));
+            parts.push((Part::File(path), chunk.len() as u64));
         }
         let span = (9, 23);
         let expected = body.replace("\"bonded-model\"", "\"actual-model\"");

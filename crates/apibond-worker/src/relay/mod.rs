@@ -68,18 +68,22 @@ impl Relay {
         let run = Run { id: if head.answer_runs { ruvent_contract::EventId::new_v7().0 } else { [0; 16] }, started };
         // The event servers count failures and never act on them: the limit is ours.
         if cx.failures() >= self.events.max_failures {
+            if let BodyRef::Series { id, .. } = &head.body {
+                self.parts.remove(id).await;
+            }
             let message = format!("the call failed {} times; apibond gives up (events.max_failures)", cx.failures());
             cx.emit_dispatch(cx.channel(), OUTCOME, apibond_wire::answer_packet(run.id, Outcome::fail(502, message).encode()));
             return Ok(());
         }
         let registration = self.cancels.register(cx.channel()).await;
         let series = match &head.body {
-            BodyRef::Series { id, .. } => Some(id.clone()),
+            BodyRef::Series { id, .. } => Some(id.as_str()),
             BodyRef::Inline => None,
         };
+        let _pin = series.map(|id| self.parts.pin(id));
         let outcome = self.call(&cx, &head, headers, body, &registration, &run).await.unwrap_or_else(|e| Outcome::fail(e.status, e.message));
         if let Some(id) = series {
-            self.parts.remove(&id).await;
+            self.parts.remove(id).await;
         }
         drop(registration);
         cx.emit_dispatch(cx.channel(), OUTCOME, apibond_wire::answer_packet(run.id, outcome.encode()));
@@ -89,7 +93,7 @@ impl Relay {
     /// The `status` handler.
     pub async fn status(self: Arc<Self>, cx: Context) -> Result<(), Retry> {
         let mut status = self.routing.status();
-        status["events"] = serde_json::json!({ "calls_per_server": *self.per_server.lock(), "reply_pools": self.replies.stats() });
+        status["events"] = serde_json::json!({ "calls_per_server": *self.per_server.lock(), "reply_pools": self.replies.stats(), "parts":self.parts.stats() });
         // The ask's own channel is where the answer goes.
         cx.emit_dispatch(cx.channel(), OUTCOME, Outcome::Status(Bytes::from(status.to_string())).encode());
         Ok(())

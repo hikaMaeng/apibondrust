@@ -6,12 +6,12 @@ apibond는 전용 ruvent 이벤트 서버와 워커, 게이트웨이를 한 릴�
 
 ## 릴리스 만들기
 
-apibondrust 루트에서 실행한다. 게이트웨이와 워커는 `Cargo.lock`으로 빌드한다. 이벤트 서버는 ruvent `v0.4.0` 태그로 설치한다.
+apibondrust 루트에서 실행한다. 게이트웨이와 워커는 `Cargo.lock`으로 빌드한다. 이벤트 서버는 ruvent `v0.4.1` 태그로 설치한다.
 
 ~~~powershell
 $releaseName = "apibond-20261202-1"
 cargo build --locked --release -p apibond-gateway -p apibond-worker --target-dir target/apibond-release-app
-cargo install --git https://github.com/hikaMaeng/ruvent.git --tag v0.4.0 --locked --root target/apibond-release-server ruvent-server
+cargo install --git https://github.com/hikaMaeng/ruvent.git --tag v0.4.1 --locked --root target/apibond-release-server ruvent-server
 python deploy/package-live.py $releaseName --app-bin-dir target/apibond-release-app/release --server-exe target/apibond-release-server/bin/ruvent-server.exe
 ~~~
 

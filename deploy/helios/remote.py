@@ -11,7 +11,9 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
+import winreg
 from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
 from zipfile import ZipFile
@@ -28,6 +30,9 @@ PYTHON = APP / 'runtime/python/python.exe'
 NODE = APP / 'runtime/node/node.exe'
 TASKS = ('APIBond-Helios-Runtime', 'APIBond-Helios-Bridge', 'APIBond-Helios-Dashboard')
 GATEWAY_RULE = 'APIBond Helios gateway from LAN'
+INGRESS = {'listen': '192.168.0.31:18181', 'proxy_ip': '192.168.0.6'}
+PORTPROXY_TARGET = '127.0.0.1/18180'
+PART_MEMORY_BYTES = 256 * 1024 * 1024
 HTTP = build_opener(ProxyHandler({}))
 
 
@@ -152,9 +157,14 @@ def preflight(candidate, manifest):
     rt = runtime()
     if not verify_running():
         raise RuntimeError('Current installation is not healthy')
-    for binary in BINARIES[:2]:
-        subprocess.run([candidate / 'binaries' / binary, '--config', rt.config, '--check'],
-                       env=rt.env(), cwd=APP, check=True, timeout=30)
+    with tempfile.TemporaryDirectory(dir=candidate.parent) as directory:
+        config_path = rt.config
+        if manifest['kind'] == 'source':
+            config_path = Path(directory) / 'apibond.json'
+            write_json(config_path, ingress_config(read(rt.config), portproxy_target()))
+        for binary in BINARIES[:2]:
+            subprocess.run([candidate / 'binaries' / binary, '--config', config_path, '--check'],
+                           env=rt.env(), cwd=APP, check=True, timeout=30)
     if manifest['kind'] == 'rehearsal':
         for name, source in binary_paths(rt.state['releases']).items():
             if digest(source) != digest(candidate / 'binaries' / name):
@@ -288,6 +298,69 @@ def restore_event_config(run):
         shutil.copy2(saved, LIVE / 'ruvent-server.json')
 
 
+def portproxy_target():
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r'SYSTEM\CurrentControlSet\Services\PortProxy\v4tov4\tcp') as key:
+            return winreg.QueryValueEx(key, '192.168.0.31/18181')[0]
+    except FileNotFoundError:
+        return None
+
+
+def set_portproxy(enabled):
+    target = portproxy_target()
+    expected = PORTPROXY_TARGET if enabled else None
+    if target == expected:
+        return
+    if target not in (None, PORTPROXY_TARGET):
+        raise RuntimeError('Unexpected owner of the Helios ingress forwarding rule')
+    command = ['netsh.exe', 'interface', 'portproxy', 'add' if enabled else 'delete',
+               'v4tov4', 'listenaddress=192.168.0.31', 'listenport=18181']
+    if enabled:
+        command.extend(['connectaddress=127.0.0.1', 'connectport=18180'])
+    subprocess.run(command, check=True, timeout=20, capture_output=True)
+    wait_for(lambda: portproxy_target() == expected, 10, 'Port forwarding change not confirmed')
+    if not enabled:
+        powershell("for($i=0;$i -lt 50;$i++){if(!(Get-NetTCPConnection -State Listen -LocalPort 18181 -ErrorAction SilentlyContinue)){return};Start-Sleep -Milliseconds 200};throw 'Ingress still bound'")
+
+
+def ingress_config(doc, target):
+    previous = doc.setdefault('runtime', {}).get('signed_ingress')
+    if previous not in (None, INGRESS) or target not in (None, PORTPROXY_TARGET):
+        raise RuntimeError('Unexpected proxy listener or forwarding target')
+    if not (LIVE / '.apibond/ingress.key').is_file():
+        raise RuntimeError('Signed ingress requires an existing LAN verification key')
+    doc['runtime']['signed_ingress'] = INGRESS
+    doc['events'].setdefault('part_memory_bytes', PART_MEMORY_BYTES)
+    return doc
+
+
+def migrate_ingress(run):
+    # The native listener keeps the existing firewall scope and NPM destination.
+    path = LIVE / 'apibond.json'
+    target = portproxy_target()
+    doc = ingress_config(read(path), target)
+    if not (run / 'backup/apibond.json').is_file() or digest(path) != digest(run / 'backup/apibond.json'):
+        raise RuntimeError('Live config changed since backup')
+    write_json(run / 'prior-ingress.json', {'forwarded': target == PORTPROXY_TARGET})
+    if doc != read(path):
+        write_json(path, doc)
+    set_portproxy(False)
+
+
+def restore_ingress(run):
+    marker = run / 'prior-ingress.json'
+    if marker.is_file():
+        saved = run / 'backup/apibond.json'
+        if digest(saved) != read(run / 'backup/manifest.json')['apibond.json']['sha256']:
+            raise RuntimeError('Invalid ingress recovery copy')
+        destination = LIVE / 'apibond.json'
+        temp = destination.with_suffix('.ingress-restore')
+        shutil.copyfile(saved, temp)
+        temp.replace(destination)
+        if read(marker)['forwarded']:
+            set_portproxy(True)
+
+
 def transition(run, active, phase):
     active['phase'] = phase
     write_json(ACTIVE, active)
@@ -324,6 +397,9 @@ def restore_code(run, paths=None):
 def finish(run, active, manifest):
     selected = {component: active['runId'] for component in ('server', 'worker', 'gateway')}
     start_services(selected)
+    if (run / 'prior-ingress.json').is_file():
+        pid = int(runtime().state['processes']['gateway']['pid'])
+        powershell(f"if(!(Get-NetTCPConnection -LocalAddress 192.168.0.31 -LocalPort 18181 -State Listen -OwningProcess {pid} -ErrorAction SilentlyContinue)){{throw 'Native ingress unavailable'}}")
     record_success(run, manifest, selected, 'full', active['attempts'])
     ACTIVE.unlink()
 
@@ -374,7 +450,8 @@ def wait_for_idle(run, rt):
 
     def idle():
         rows = rt.gateway_probe('/status')['backends']
-        return all(not row['active'] and not row['queued'] for row in rows)
+        return (all(not row['active'] and not row['queued'] for row in rows)
+                and not rt.gateway_probe('/healthz').get('active_requests', 0))
 
     wait_for(idle, 1800, 'No idle interval; existing services left running')
 
@@ -435,6 +512,7 @@ def apply(run):
             replace_code(run)
             if manifest['kind'] != 'rehearsal':
                 migrate_event_config(LIVE / 'ruvent-server.json')
+                migrate_ingress(run)
             destination = LIVE / 'releases' / run.name
             if destination.exists():
                 raise RuntimeError('Native release already exists')
@@ -463,6 +541,7 @@ def rollback(run, active):
             if rt.state['processes']:
                 stop_services()
             restore_code(run)
+            restore_ingress(run)
             restore_event_config(run)
             select_releases(active['previousReleases'])
         start_services(active['previousReleases'])

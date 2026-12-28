@@ -111,15 +111,25 @@ pub struct CancelGuard {
     channel: Channel,
     /// Where the request went and its id, for the deletion.
     request: Option<Sent>,
+    /// A queued CALL can be deleted before a worker has taken its body.
+    series: Option<crate::accept::Pending>,
     done: bool,
 }
 
 impl CancelGuard {
     pub fn new(producer: Producer, channel: Channel, request: Option<Sent>) -> Self {
-        CancelGuard { producer, channel, request, done: false }
+        CancelGuard { producer, channel, request, series: None, done: false }
+    }
+
+    pub(crate) fn with_series(mut self, series: Option<crate::accept::Pending>) -> Self {
+        self.series = series;
+        self
     }
 
     pub fn finish(&mut self) {
+        if let Some(series) = self.series.take() {
+            series.commit();
+        }
         self.done = true;
     }
 }

@@ -18,6 +18,57 @@ class ReleasePipelineTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.run_id = '20261223T000000Z-0123456789ab'
 
+    def ingress_fixture(self, config):
+        live = self.root / 'live'
+        (live / '.apibond').mkdir(parents=True)
+        (live / '.apibond/ingress.key').touch()
+        path = live / 'apibond.json'
+        path.write_bytes(json.dumps(config).encode() + b'\r\n')
+        backup = self.root / 'backup'
+        backup.mkdir()
+        shutil.copyfile(path, backup / path.name)
+        artifact.write_json(backup / 'manifest.json', artifact.catalog(backup))
+        return path
+
+    def test_ingress_migration_and_exact_rollback(self):
+        path = self.ingress_fixture({'runtime': {'worker_threads': 8}, 'events': {'servers': ['server']}})
+        original = path.read_bytes()
+        with (patch.object(remote, 'LIVE', path.parent),
+              patch.object(remote, 'portproxy_target', return_value=remote.PORTPROXY_TARGET),
+              patch.object(remote, 'set_portproxy') as route):
+            remote.migrate_ingress(self.root)
+            route.assert_called_once_with(False)
+            doc = remote.read(path)
+            self.assertEqual(doc['runtime'], {'worker_threads': 8, 'signed_ingress': remote.INGRESS})
+            self.assertEqual(doc['events'], {'servers': ['server'], 'part_memory_bytes': 256 * 1024 * 1024})
+            remote.restore_ingress(self.root)
+            route.assert_called_with(True)
+            self.assertEqual(path.read_bytes(), original)
+
+    def test_ingress_does_not_override_operator_memory_or_restore_an_absent_rule(self):
+        path = self.ingress_fixture({'events': {'part_memory_bytes': 0}})
+        with (patch.object(remote, 'LIVE', path.parent),
+              patch.object(remote, 'portproxy_target', return_value=None),
+              patch.object(remote, 'set_portproxy') as route):
+            remote.migrate_ingress(self.root)
+            self.assertEqual(remote.read(path)['events']['part_memory_bytes'], 0)
+            remote.restore_ingress(self.root)
+            route.assert_called_once_with(False)
+
+    def test_ingress_refuses_unknown_forwarding_and_changed_configuration(self):
+        path = self.ingress_fixture({'events': {}})
+        with (patch.object(remote, 'LIVE', path.parent),
+              patch.object(remote, 'portproxy_target', return_value='127.0.0.1/9999') as target,
+              patch.object(remote, 'set_portproxy') as route):
+            with self.assertRaisesRegex(RuntimeError, 'Unexpected proxy'):
+                remote.migrate_ingress(self.root)
+            target.return_value = remote.PORTPROXY_TARGET
+            path.write_bytes(b'{"events":{"part_memory_bytes":128}}')
+            with self.assertRaisesRegex(RuntimeError, 'changed since backup'):
+                remote.migrate_ingress(self.root)
+            route.assert_not_called()
+            self.assertFalse((self.root / 'prior-ingress.json').exists())
+
     def fixture(self):
         package = self.root / 'inputs'
         files = ['bin/' + name for name in artifact.BINARIES]
@@ -234,12 +285,14 @@ class ReleasePipelineTests(unittest.TestCase):
 
     def test_wait_for_idle_leaves_ingress_open(self):
         runtime = Mock()
+        idle = {'backends': [{'active': 0, 'queued': 0}]}
         runtime.gateway_probe.side_effect = [
-            {'backends': [{'active': active, 'queued': queued}]} for active, queued in [(1, 0), (0, 1), (0, 0)]]
+            {'backends': [{'active': 1, 'queued': 0}]}, {'backends': [{'active': 0, 'queued': 1}]},
+            idle, {'active_requests': 1}, idle, {}]
         with patch.object(remote.time, 'sleep'), patch.object(remote, 'gate') as gate:
             remote.wait_for_idle(self.root, runtime)
             gate.assert_not_called()
-        self.assertEqual(runtime.gateway_probe.call_count, 3)
+        self.assertEqual(runtime.gateway_probe.call_count, 6)
         self.assertFalse((self.root / 'active.json').exists())
 
     def test_failed_drain_preserves_healthy_original_processes(self):

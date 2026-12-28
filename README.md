@@ -19,9 +19,15 @@ OpenAI Chat, Anthropic Messages, Responses, Embeddings 요청을 여러 추론 �
 게이트웨이는 응답 조각을 번호순으로 재조립하고, 워커는 요청 본문 시리즈의 조각을 인덱스로 모은다.
 추론 서버가 모두 차 있으면 503으로 바로 답하지 않는다. 요청이 이벤트 서버에서 호출 기한까지 기다린다.
 
+## 대용량 요청
+
+게이트웨이는 길이를 아는 JSON을 한 버퍼에 모은다. 큰 요청은 수신 중에 완성한 조각부터 워커로 보낸다. 전체 본문과 요청 권한을 확인한 뒤 마지막 조각과 호출을 등록한다. 모델 접근 권한이 제한된 토큰은 모델을 확인하기 전까지 조각도 보내지 않는다. 요청을 거절하거나 연결이 끊기면 게이트웨이가 워커에 조각 폐기를 요청한다.
+
+단일 워커에서 `events.part_memory_bytes`를 지정하면 워커가 요청 전체를 담을 공간을 먼저 예약한다. 예산이 부족하면 해당 요청의 조각은 모두 파일로 저장한다. 메모리에만 있던 조각은 워커가 강제 종료되면 사라진다. 여러 프로세스가 조각을 나눠 받는 경우 기본값 0과 공유 폴더를 사용한다. `/status`의 `events.parts`에서 예산, 예약량, 메모리와 파일로 각각 처리한 요청 수를 확인할 수 있다.
+
 ## Ruvent 연결 풀
 
-Ruvent v0.4.0은 서버 한 대에 접속하는 모든 게이트웨이와 워커의 연결을 합산한다. 기본 설정에서 전체 한도는 2,048개다. 현재 연결 수가 1,792개에 이르면 확장을 거절해 기본 연결과 재접속에 256개를 남긴다. 서버 설정은 [예제](deploy/ruvent-server.example.json)의 `connection.max_connections`와 `connection.reserved_connections`에서 바꾼다.
+Ruvent v0.4.1은 서버 한 대에 접속하는 모든 게이트웨이와 워커의 연결을 합산한다. 기본 설정에서 전체 한도는 2,048개다. 현재 연결 수가 1,792개에 이르면 확장을 거절해 기본 연결과 재접속에 256개를 남긴다. 서버 설정은 [예제](deploy/ruvent-server.example.json)의 `connection.max_connections`와 `connection.reserved_connections`에서 바꾼다.
 
 게이트웨이는 서버마다 요청 전송과 응답 구독에 기본 연결을 하나씩 둔다. 일반 호출은 유휴 연결 쌍을 먼저 쓰고, 응답을 마칠 때까지 같은 쌍을 쓴다. 워커는 작업과 취소 감시에 기본 연결을 하나씩 둔다. 스트리밍 응답과 큰 응답의 조각은 호출을 배정한 서버의 전송 풀로 보내며, 조각 등록을 확인한 뒤 작업 연결로 완료를 알린다. 백엔드 실행 한도는 그대로 유지한다.
 
@@ -31,7 +37,7 @@ Ruvent v0.4.0은 서버 한 대에 접속하는 모든 게이트웨이와 워커
 
 ## 받아서 빌드하기
 
-Rust 1.95 이상이 필요하다. Cargo는 ruvent의 `v0.4.0` 태그에서 크레이트를 받는다.
+Rust 1.95 이상이 필요하다. Cargo는 ruvent의 `v0.4.1` 태그에서 크레이트를 받는다.
 
 ```sh
 git clone https://github.com/hikaMaeng/apibondrust
@@ -44,7 +50,7 @@ cargo build --release --locked
 이벤트 서버, 워커, 게이트웨이 순서로 띄운다. 워커와 게이트웨이는 같은 설정 파일을 쓴다.
 
 ```sh
-cargo install --git https://github.com/hikaMaeng/ruvent.git --tag v0.4.0 --locked ruvent-server
+cargo install --git https://github.com/hikaMaeng/ruvent.git --tag v0.4.1 --locked ruvent-server
 ruvent-server deploy/ruvent-server.example.json
 # 워커와 게이트웨이는 각각 다른 터미널에서 실행한다.
 APIBOND_EVENTS_TOKEN=apibond-secret-change-me target/release/apibond-worker  --config apibond.example.json

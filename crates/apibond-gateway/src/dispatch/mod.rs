@@ -1,15 +1,13 @@
 //! One HTTP request to one call event (the original `dispatch`, HTTP half).
 //!
-//! Everything that can be decided without the backends is decided here,
-//! before any event is registered: authentication, the route, raw mode, the
-//! body's type, encoding, size and JSON shape, the model alias, the session
-//! id. Routing — which backend, pins, owners, capacity — is the worker's, at
-//! the moment it starts the call.
+//! Authentication precedes body reads. Large bodies can stage incomplete
+//! PART series while arriving. Only a validated, authorized request can
+//! register a CALL, which the worker then routes to a backend.
 
 mod music;
 
 use crate::Gateway;
-use crate::accept::{self, Accepted, Parts};
+use crate::accept::{self, Accepted, Parts, Pending};
 use crate::answer::{self, CancelGuard, Extra};
 use crate::auth;
 use crate::endpoint::{endpoint, resource_id};
@@ -112,6 +110,7 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
     let mut meta = Metadata::default();
     let mut body_budget = None;
     let mut inspected_body = None;
+    let mut prefetch = None;
     let mut original_body = Some(body);
     let boundary = if ep.upload {
         Some(parts.headers.get("content-type").and_then(|v| v.to_str().ok()).and_then(multipart::boundary).ok_or_else(|| failure(415, "file upload requires multipart/form-data with boundary"))?)
@@ -137,7 +136,20 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
         }
         let reserve = content_length.unwrap_or(limit).max(1).checked_mul(2).ok_or_else(|| failure(413, "body budget overflow"))?;
         let mut budget = gw.buffer.clone().try_acquire_many_owned(reserve as u32).map_err(|_| failure(503, "buffered JSON memory budget exhausted"))?;
-        let (pieces, total) = accept::collect_json(original_body.take().unwrap_or_default(), limit, gw.config.transport.json_body_idle_timeout_ms).await?;
+        let body = original_body.take().unwrap_or_default();
+        let idle_ms = gw.config.transport.json_body_idle_timeout_ms;
+        let (pieces, total) = if let Some(len) = content_length {
+            let events = &gw.config.events;
+            // Music rewrites the request. Restricted tokens require the model
+            // check first. Control requests must keep their dedicated lane.
+            if len > events.inline_body_bytes.max(events.part_bytes) && ep.api != Api::Music && !ep.opaque_url && !access.restricted(&gw.config) {
+                prefetch = Some(Pending::deferred(&gw, len)?);
+            }
+            let data = accept::collect_known(body, len, idle_ms, prefetch.as_mut()).await?;
+            (vec![data], len)
+        } else {
+            accept::collect_json(body, limit, idle_ms).await?
+        };
         let retained = (total.max(1) * 2) as u32;
         if budget.num_permits() > retained as usize {
             let release = budget.num_permits() - retained as usize;
@@ -148,7 +160,8 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
         let inspect = move || {
             let data = accept::assemble(pieces, total);
             if ep.api == Api::Music {
-                return music::create(data);
+                let (meta, data) = music::create(data);
+                return (meta, data, budget);
             }
             let inspected = match boundary {
                 Some(boundary) => multipart::model(&data, &boundary).map(|model| {
@@ -163,9 +176,11 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
                 None if ep.api == Api::Embeddings => inspect::inspect_embeddings(&data, fallback),
                 None => inspect::inspect(&data, fallback),
             };
-            (inspected, data)
+            (inspected, data, budget)
         };
-        let (inspected, data) = if total >= 1024 * 1024 { tokio::task::spawn_blocking(inspect).await.map_err(|_| failure(500, "request inspection worker failed"))? } else { inspect() };
+        // A cancelled request cannot release admission while the blocking
+        // inspector still owns the buffer.
+        let (inspected, data, budget) = if total >= 1024 * 1024 { tokio::task::spawn_blocking(inspect).await.map_err(|_| failure(500, "request inspection worker failed"))? } else { inspect() };
         meta = inspected.map_err(|e| failure(400, e))?;
         if meta.model.is_none() && !ep.model_optional {
             return Err(failure(400, if ep.multipart_model { "multipart request requires a public model field" } else { "inspected creation requires a public model in JSON" }));
@@ -284,6 +299,8 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
         && let (Some(profiles), Some(protocol), Some(alias)) = (&gw.mcp, Protocol::for_path(&path), alias.as_deref())
         && let Some(profile) = profiles.get(alias)?
     {
+        // Hosted tools replace the original body with independent rounds.
+        drop(prefetch);
         if let Some(observation) = observation {
             observation.hosted_tools();
         }
@@ -299,11 +316,20 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
         };
         return request.run(gw, access).await;
     }
-    let lease = if speech_control { None } else { gw.pool.acquire().await };
+    let lease = if let Some(series) = &mut prefetch {
+        series.take_lease()
+    } else if speech_control {
+        None
+    } else {
+        gw.pool.acquire().await
+    };
     let producer = lease.as_ref().map_or(&gw.producer, apibond_pool::Lease::producer).clone();
-    let sink = Parts { producer: &producer, inline_max: gw.config.events.inline_body_bytes, part_bytes: gw.config.events.part_bytes };
+    let sink = Parts { producer: &producer, events: &gw.config.events };
     let accepted = match inspected_body {
-        Some(data) => sink.place(data).await?,
+        Some(data) => match prefetch {
+            Some(series) => series.finish(&data).await?,
+            None => sink.place(data).await?,
+        },
         None => {
             let limit = if ep.upload { gw.config.limits.max_upload_bytes } else { gw.config.limits.max_json_bytes };
             if content_length.is_some_and(|n| n > limit) {
@@ -312,9 +338,9 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
             sink.read_other(original_body.take().unwrap_or_default(), limit, content_length).await?
         }
     };
-    let (body_ref, inline) = match accepted {
-        Accepted::Inline(bytes) => (BodyRef::Inline, bytes),
-        Accepted::Series { id, count, len } => (BodyRef::Series { id, count, len }, Bytes::new()),
+    let (body_ref, inline, pending_series) = match accepted {
+        Accepted::Inline(bytes) => (BodyRef::Inline, bytes, None),
+        Accepted::Series(series) => (series.body_ref(), Bytes::new(), Some(series)),
     };
     let answer = answer::open_on(&gw.fanout, lease).await?;
     let head = CallHead {
@@ -359,6 +385,6 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
     // The body is in the event now: its admission bytes are free (the original
     // released them once the upstream request was sent).
     drop(body_budget);
-    let guard = CancelGuard::new(producer, answer.channel, Some(sent));
+    let guard = CancelGuard::new(producer, answer.channel, Some(sent)).with_series(pending_series);
     answer::answer(answer, guard, request_permit, Extra { issued_session: issued }, answer::Limits::of(&gw.config.events)).await
 }

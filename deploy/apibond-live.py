@@ -314,6 +314,9 @@ class Runtime:
     def ready(self):
         if not self.has_listener("server") or not self.has_listener("gateway") or not self.component("worker"):
             return False
+        ingress = self.app.get("runtime", {}).get("signed_ingress")
+        if ingress and listeners(self.port(ingress["listen"])) != {self.state["processes"]["gateway"]["pid"]}:
+            return False
         return self.gateway_probe("/healthz").get("event_servers_observed", 0) == 1 and self.gateway_probe("/status")["config"]["sha256"] == self.sha
 
     def drain(self):
@@ -322,7 +325,8 @@ class Runtime:
         def idle():
             nonlocal samples
             state = self.gateway_probe("/status")
-            samples = samples + 1 if all(not row["active"] and not row["queued"] for row in state["backends"]) else 0
+            uploading = self.gateway_probe("/healthz").get("active_requests", 0)
+            samples = samples + 1 if not uploading and all(not row["active"] and not row["queued"] for row in state["backends"]) else 0
             return samples >= 3
 
         eventually(idle, 60, "gateway requests did not drain")

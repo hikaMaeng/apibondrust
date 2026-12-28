@@ -7,6 +7,26 @@ fn example() -> Value {
 }
 
 #[test]
+fn opt_in_single_worker_memory_and_proxy_listener() {
+    let mut cfg: Config = serde_json::from_value(example()).unwrap();
+    assert!(cfg.runtime.signed_ingress.is_none());
+    assert_eq!(cfg.events.part_memory_bytes, 0);
+    let mut v = serde_json::to_value(&cfg).unwrap();
+    v["events"]["part_memory_bytes"] = Value::from(268435456);
+    v["runtime"]["signed_ingress"] = serde_json::json!({"listen":"192.168.0.31:18181","proxy_ip":"192.168.0.6"});
+    cfg = serde_json::from_value(v).unwrap();
+    cfg.validate().unwrap();
+    assert_eq!(cfg.events.part_memory_bytes, 268435456);
+    let original = cfg.runtime.signed_ingress.unwrap();
+    for invalid in ["0.0.0.0:18181".parse().unwrap(), cfg.listen] {
+        cfg.runtime.signed_ingress = Some(SignedIngress { listen: invalid, ..original });
+        assert!(cfg.validate().is_err());
+    }
+    cfg.runtime.signed_ingress = Some(SignedIngress { proxy_ip: "0.0.0.0".parse().unwrap(), ..original });
+    assert!(cfg.validate().is_err());
+}
+
+#[test]
 fn binding_priority_accepts_the_full_signed_integer_range() {
     let mut value = example();
     assert_eq!(serde_json::from_value::<Config>(value.clone()).unwrap().models["bonded-model"].backends[0].priority, None);

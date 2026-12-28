@@ -22,6 +22,16 @@ pub struct PartHead {
 }
 
 impl PartHead {
+    /// An empty request is always inline. This otherwise unused PART
+    /// signals that the gateway abandoned an uncommitted series.
+    pub fn abort(series: String) -> Self {
+        Self { series, index: 0, count: 1, total: 0 }
+    }
+
+    pub fn is_abort(&self, bytes: &[u8]) -> bool {
+        self.total == 0 && self.index == 0 && self.count == 1 && bytes.is_empty()
+    }
+
     pub fn encode(&self, bytes: &[u8]) -> Vec<u8> {
         frame::encode(self, &Headers::new(), bytes)
     }
@@ -53,6 +63,15 @@ pub fn valid_series(id: &str) -> Result<(), WireError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn abort_round_trips_without_confusing_empty_part_data() {
+        let abort = PartHead::abort("0123".into());
+        let (head, bytes) = PartHead::decode(&Bytes::from(abort.encode(&[]))).unwrap();
+        assert!(head.is_abort(&bytes));
+        assert!(!head.is_abort(b"x"));
+        assert!(!PartHead { total: 42, ..head }.is_abort(&[]));
+    }
 
     #[test]
     fn cutting_covers_the_body_exactly() {

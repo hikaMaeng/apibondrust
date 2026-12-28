@@ -132,6 +132,18 @@ async fn managed_tokens_apply_live_and_survive_gateway_restart() {
         assert_eq!(request.send().await.unwrap().status(), 401);
     }
     assert_eq!(models(url).bearer_auth(token).send().await.unwrap().status(), 200);
+    // A real proxy socket must not inherit the direct LAN exemption, even
+    // when the request uses a numeric Host. Admin routes stay off this socket.
+    let stack = &f.stack;
+    let gw = Gateway::start_with_config_path(stack.gateway.config.clone(), &stack.env, stack.local.clone(), &stack.servers, "", &path).unwrap();
+    let proxy = serve(apibond_gateway::ingress::router(gw.clone(), "127.0.0.1".parse().unwrap())).await;
+    let incorrect = serve(apibond_gateway::ingress::router(gw, "192.168.0.6".parse().unwrap())).await;
+    let proxied = |base: &str, path: &str| f.client().get(format!("{base}{path}")).header("x-apibond-domain", "1");
+    assert_eq!(proxied(&incorrect.url, "/v1/models").bearer_auth(token).send().await.unwrap().status(), 403);
+    assert_eq!(proxied(&proxy.url, "/admin/healthz").bearer_auth(ADMIN).send().await.unwrap().status(), 403);
+    assert_eq!(proxied(&proxy.url, "/v1/models").send().await.unwrap().status(), 401);
+    assert_eq!(proxied(&proxy.url, "/v1/models").bearer_auth(token).send().await.unwrap().status(), 200);
+    drop((proxy, incorrect));
     let direct = f.client().get(format!("{url}/v1/models"));
     assert_eq!(direct.try_clone().unwrap().send().await.unwrap().status(), 200);
     assert_eq!(direct.bearer_auth("invalid").send().await.unwrap().status(), 200);

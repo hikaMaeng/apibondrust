@@ -26,6 +26,7 @@ pub mod auth;
 pub mod dispatch;
 pub mod endpoint;
 pub mod errors;
+pub mod ingress;
 mod lm_studio;
 mod mcp;
 pub mod models;
@@ -120,7 +121,8 @@ impl Gateway {
     fn health(&self) -> Response {
         let observed = self.observing();
         let (code, status) = if observed == 0 { (axum::http::StatusCode::SERVICE_UNAVAILABLE, "event_servers_unavailable") } else { (axum::http::StatusCode::OK, "ok") };
-        (code, axum::Json(json!({"status":status,"version":env!("CARGO_PKG_VERSION"),"event_servers_observed":observed,"event_pool":self.pool.stats()}))).into_response()
+        let active = self.config.limits.max_open_requests.saturating_sub(self.requests.available_permits());
+        (code, axum::Json(json!({"status":status,"version":env!("CARGO_PKG_VERSION"),"event_servers_observed":observed,"event_pool":self.pool.stats(),"active_requests":active}))).into_response()
     }
 }
 

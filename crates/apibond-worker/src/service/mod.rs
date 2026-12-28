@@ -50,6 +50,10 @@ async fn store_part(store: Arc<PartStore>, cx: Context) -> Result<(), Retry> {
     match PartHead::decode(cx.payload()) {
         Ok((head, bytes)) => match store.put(&head, &bytes).await {
             Ok(_) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                tracing::warn!(%error, "dropping an inconsistent part");
+                Ok(())
+            }
             // The disk is not this event's fault: try again shortly, failure count unchanged.
             Err(error) => Err(Retry::later(Duration::from_millis(200)).because(format!("cannot store part: {error}"))),
         },
