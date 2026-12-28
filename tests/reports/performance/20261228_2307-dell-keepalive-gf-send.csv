@@ -1,0 +1,7 @@
+time,route,pipeline,standard,i,size,connect_ms,send_ms,head_ms,status,backend,first_ms,visible_ms,total_ms,done,finish,prompt_tokens,completion_tokens,load,write_s,gf_recv_end_ms,max_recv_gap_ms,gf_peer_port,declared_backend
+2026-12-28T23:14:03.277+09:00,https,False,True,0,33554432,0.003,288.668,665.992,200,qwen-tuf,804.891,1490.221,1569.728,True,stop,26,19,idle,0,301.567,1.375,59214,qwen-tuf
+2026-12-28T23:14:05.576+09:00,https,False,True,1,33554432,0.004,301.409,940.429,200,qwen-tuf,1064.413,1730.44,1805.848,True,stop,26,19,90MiBps,1.359,314.587,0.942,59214,qwen-tuf
+2026-12-28T23:14:08.064+09:00,https,False,True,2,33554432,0.005,956.85,1355.136,200,qwen-tuf,1523.994,2338.289,2423.148,True,stop,26,19,unpaced,1.005,981.615,15.133,59214,qwen-tuf
+2026-12-28T23:14:11.236+09:00,https,False,True,3,33554432,0.004,480.873,1252.008,200,qwen-tuf,1446.124,2293.632,2377.872,True,stop,26,19,unpaced,1.255,610.503,9.537,59214,qwen-tuf
+2026-12-28T23:14:14.308+09:00,https,False,True,4,33554432,0.002,263.992,948.308,200,qwen-tuf,1079.811,1756.24,1834.484,True,stop,26,19,90MiBps,1.357,319.95,5.193,59214,qwen-tuf
+2026-12-28T23:14:16.149+09:00,https,False,True,5,33554432,0.003,283.466,704.486,200,qwen-tuf,831.229,1436.443,1507.152,True,stop,26,19,idle,0,324.064,3.294,59214,qwen-tuf
