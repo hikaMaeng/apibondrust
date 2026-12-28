@@ -7,9 +7,9 @@
 //!   (uploads) or `max_json_bytes`.
 //! * **Large bodies become a part series** ([`Parts`]): a body larger than
 //!   `events.inline_body_bytes` is cut into `events.part_bytes` parts, each a
-//!   claimable event, registered before the call. When the length is known
+//!   claimable event. When the length is known
 //!   up front (`Content-Length`), uploads need only a tail buffer. Inspected
-//!   JSON retains the bytes for validation until the CALL can be registered.
+//!   JSON retains the bytes for validation before the last part is released.
 
 mod inspected;
 mod series;
@@ -20,7 +20,7 @@ use apibond_wire::names::PART;
 use axum::body::{Body, BodyDataStream};
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
-pub(crate) use inspected::collect_known;
+pub(crate) use inspected::{Known, collect_known};
 use ruvent_client::producer::Producer;
 use ruvent_contract::Envelope;
 pub use series::Pending;

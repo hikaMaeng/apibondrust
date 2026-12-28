@@ -19,6 +19,7 @@ ruvent-client.workspace = true
 ruvent-proxy.workspace = true
 axum.workspace = true
 http-body = "=1.1.0"
+memchr = "=2.8.3"
 reqwest.workspace = true
 tokio.workspace = true
 serde = { workspace = true, features = ["rc"] }

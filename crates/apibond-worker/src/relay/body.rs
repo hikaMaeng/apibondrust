@@ -96,7 +96,7 @@ fn from_chunks(chunks: Vec<Bytes>) -> (reqwest::Body, u64) {
 }
 
 /// The bytes of `pieces`, retaining exact offsets across part boundaries.
-fn series_stream(series: Series, pieces: Vec<Piece>) -> impl futures_util::Stream<Item = io::Result<Bytes>> + Send + 'static {
+pub(super) fn series_stream(series: Series, pieces: Vec<Piece>) -> impl futures_util::Stream<Item = io::Result<Bytes>> + Send + 'static {
     async_stream::try_stream! {
         // Where each part starts in the whole body.
         let mut starts = Vec::with_capacity(series.parts.len());

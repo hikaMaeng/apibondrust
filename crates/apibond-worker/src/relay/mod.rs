@@ -13,6 +13,7 @@
 mod body;
 mod collection;
 mod response;
+mod upload;
 
 use crate::cancel::{CancelBook, Registration};
 use crate::parts::PartStore;
@@ -67,17 +68,18 @@ impl Relay {
         };
         let run = Run { id: if head.answer_runs { ruvent_contract::EventId::new_v7().0 } else { [0; 16] }, started };
         // The event servers count failures and never act on them: the limit is ours.
-        if cx.failures() >= self.events.max_failures {
-            if let BodyRef::Series { id, .. } = &head.body {
+        let streaming = matches!(head.body, BodyRef::Streaming { .. });
+        if cx.failures() >= self.events.max_failures || (streaming && cx.failures() != 0) {
+            if let BodyRef::Series { id, .. } | BodyRef::Streaming { id, .. } = &head.body {
                 self.parts.remove(id).await;
             }
-            let message = format!("the call failed {} times; apibond gives up (events.max_failures)", cx.failures());
+            let message = if streaming { "streaming request cannot be replayed".into() } else { format!("the call failed {} times; apibond gives up (events.max_failures)", cx.failures()) };
             cx.emit_dispatch(cx.channel(), OUTCOME, apibond_wire::answer_packet(run.id, Outcome::fail(502, message).encode()));
             return Ok(());
         }
         let registration = self.cancels.register(cx.channel()).await;
         let series = match &head.body {
-            BodyRef::Series { id, .. } => Some(id.as_str()),
+            BodyRef::Series { id, .. } | BodyRef::Streaming { id, .. } => Some(id.as_str()),
             BodyRef::Inline => None,
         };
         let _pin = series.map(|id| self.parts.pin(id));
@@ -101,6 +103,10 @@ impl Relay {
 
     async fn call(&self, cx: &Context, head: &CallHead, headers: Headers, body: Bytes, registration: &Registration, run: &Run) -> Result<Outcome, RouteError> {
         let deadline = run.started + Duration::from_millis(head.deadline_ms);
+        let streaming = matches!(head.body, BodyRef::Streaming { .. });
+        if streaming {
+            upload::validate(head)?;
+        }
         let scope = parse_scope(&head.scope)?;
         let provider = head.api.provider();
         if let Some(result) = tokio::select! {
@@ -117,7 +123,7 @@ impl Relay {
         };
         let mut upstream_headers = to_header_map(&headers);
         if selection.backend.config.auth.scheme == apibond_config::AuthScheme::ModuToken {
-            if head.method != "POST" || head.path_query != "/v1/chat/completions" || head.raw {
+            if streaming || head.method != "POST" || head.path_query != "/v1/chat/completions" || head.raw {
                 return Err(RouteError::new(400, "Modu requires Chat Completions"));
             }
             let token = selection.backend.secret.as_deref().expect("validated Modu token");
@@ -129,26 +135,12 @@ impl Relay {
             value.set_sensitive(true);
             upstream_headers.insert(modu::TOKEN, value);
         }
-        let source = match &head.body {
-            BodyRef::Inline => body::Source::Inline(body),
-            BodyRef::Series { id, count, len } => {
-                let series = tokio::select! {
-                    series = self.parts.wait(id, *count, *len, deadline) => series.map_err(|message| RouteError::new(504, message))?,
-                    _ = registration.wake.notified() => return Ok(Outcome::Abort { fragments: 0, message: "cancelled by the client".into() }),
-                };
-                body::Source::Series(series)
-            }
+        let (upstream_body, len, progress) = tokio::select! {
+            biased;
+            _ = registration.wake.notified() => return Ok(Outcome::Abort { fragments: 0, message: "cancelled by the client".into() }),
+            upload = self.prepare_body(head, body, &routing, &selection, deadline) => upload?,
         };
-        let rewrite = (!head.raw && head.model_span.is_some()).then_some(selection.upstream_model.as_str());
-        let (upstream_body, len) = if head.batch_models.is_empty() {
-            body::build(source, head.model_span, rewrite, head.multipart_model)
-        } else {
-            let models = head.batch_models.iter().map(|model| {
-                let binding = routing.pools[&model.alias].bindings.iter().find(|binding| binding.backend == selection.backend_index).expect("selected backend serves every model in the batch");
-                (model.span, binding.model.as_str())
-            });
-            body::batch(source, models)?
-        };
+        let uploaded = || progress.as_ref().is_none_or(upload::Progress::sent);
         let method = reqwest::Method::from_bytes(head.method.as_bytes()).map_err(|_| RouteError::new(400, "invalid method"))?;
         selection.backend.auth_headers(head.api, &mut upstream_headers);
         if head.observe {
@@ -163,17 +155,26 @@ impl Relay {
         let send = request.headers(upstream_headers).send();
         let transport = &routing.config.transport;
         let result = tokio::select! {
+            biased;
+            _ = registration.wake.notified() => return Ok(Outcome::Abort { fragments: 0, message: "cancelled by the client".into() }),
+            _ = async { if let Some(upload) = &progress { upload.deadline(deadline).await; } }, if streaming => {
+                return Err(RouteError::new(504, "streaming request body deadline elapsed"));
+            }
             result = async {
                 match transport.header_timeout_ms {
                     Some(ms) => tokio::time::timeout(Duration::from_millis(ms), send).await.map_err(|_| {
-                        selection.capacity.failed();
+                        if uploaded() {
+                            selection.capacity.failed();
+                        }
                         RouteError::new(504, "configured upstream header timeout elapsed")
                     }),
                     None => Ok(send.await),
                 }
             } => result?,
-            _ = registration.wake.notified() => return Ok(Outcome::Abort { fragments: 0, message: "cancelled by the client".into() }),
         };
+        if !uploaded() {
+            return Err(RouteError::new(502, "upstream closed before request upload completed"));
+        }
         let upstream = match result {
             Ok(response) => response,
             Err(error) => {
@@ -219,9 +220,34 @@ impl Relay {
         };
         let outcome = relayed.relay(upstream).await;
         if status.is_success() && matches!(outcome, Outcome::Complete { .. } | Outcome::End { .. }) {
+            if streaming {
+                selection.confirm_session();
+            }
             selection.capacity.succeeded();
         }
         Ok(outcome)
+    }
+
+    async fn prepare_body(&self, head: &CallHead, body: Bytes, routing: &Routing, selection: &Selection, deadline: Instant) -> Result<(reqwest::Body, u64, Option<upload::Progress>), RouteError> {
+        let source = match &head.body {
+            BodyRef::Inline => body::Source::Inline(body),
+            BodyRef::Series { id, count, len } => body::Source::Series(self.parts.wait(id, *count, *len, deadline).await.map_err(|message| RouteError::new(504, message))?),
+            BodyRef::Streaming { .. } => {
+                let (body, len, progress) = upload::prepare(self.parts.clone(), head, &selection.upstream_model, deadline).await?;
+                return Ok((body, len, Some(progress)));
+            }
+        };
+        let rewrite = (!head.raw && head.model_span.is_some()).then_some(selection.upstream_model.as_str());
+        let (upstream_body, len) = if head.batch_models.is_empty() {
+            body::build(source, head.model_span, rewrite, head.multipart_model)
+        } else {
+            let models = head.batch_models.iter().map(|model| {
+                let binding = routing.pools[&model.alias].bindings.iter().find(|binding| binding.backend == selection.backend_index).expect("selected backend serves every model in the batch");
+                (model.span, binding.model.as_str())
+            });
+            body::batch(source, models)?
+        };
+        Ok((upstream_body, len, None))
     }
 }
 
@@ -287,7 +313,7 @@ fn select(routing: &Routing, head: &CallHead, scope: Scope) -> Result<Option<(St
         capabilities: &head.capabilities,
         batch_models: &head.batch_models,
     };
-    Ok(routing.try_select(&route)?.map(|selection| (alias, selection)))
+    Ok(routing.try_select_with_session(&route, matches!(head.body, BodyRef::Streaming { .. }))?.map(|selection| (alias, selection)))
 }
 
 fn parse_scope(hex: &str) -> Result<Scope, RouteError> {

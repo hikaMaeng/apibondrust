@@ -55,7 +55,7 @@ impl Pending {
         self.remaining().is_some_and(|left| left <= self.keep / 2)
     }
 
-    pub(super) async fn send(&mut self, bytes: &[u8]) -> Result<(), ApiError> {
+    pub(crate) async fn send(&mut self, bytes: &[u8]) -> Result<(), ApiError> {
         // A slow client sending just HTTP headers should not occupy a lane.
         if let Some(pool) = self.pending_pool.take() {
             self.lease = pool.acquire().await;
@@ -105,6 +105,10 @@ impl Pending {
 
     pub(crate) fn body_ref(&self) -> BodyRef {
         BodyRef::Series { id: self.head.series.clone(), count: self.head.count, len: self.head.total }
+    }
+
+    pub(crate) fn streaming_ref(&self) -> BodyRef {
+        BodyRef::Streaming { id: self.head.series.clone(), count: self.head.count, len: self.head.total }
     }
 
     pub(crate) fn commit(mut self) {

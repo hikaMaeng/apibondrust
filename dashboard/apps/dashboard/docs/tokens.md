@@ -12,9 +12,11 @@ Containers on this Windows host can use `http://host.docker.internal:18180/v1` w
 
 ## How the gateway identifies LAN requests
 
-The [Windows listener](../../../../deploy/https-ingress.py) owns TCP 443. It reads the TLS server name and sends APIBond connections to `127.0.0.1:18444` with a PROXY v2 header. The header carries the socket peer address and its HMAC in TLV `0xe0`. Other sites use `127.0.0.1:18443` with the original TLS stream. Nginx Proxy Manager terminates TLS on both paths.
+The [Windows listener](../../../../deploy/https-ingress.py) owns TCP 443. It reads the TLS server name and adds a PROXY v2 header to APIBond connections. The header carries the socket peer address and its HMAC in TLV `0xe0`. Other sites go directly to Nginx Proxy Manager (NPM) on `127.0.0.1:18443` with the original TLS stream.
 
-Docker maps these loopback ports to 4443 and 443 respectively. The APIBond proxy host adds `listen 4443 ssl proxy_protocol;` and sets these headers inside `location ^~ /v1/` on both listeners.
+By default, NPM terminates APIBond TLS on `127.0.0.1:18444`. When the [native endpoint](../../../../deploy/central/proxy.go) is enabled and healthy, the listener sends new APIBond connections to `127.0.0.1:18445`. It verifies the signed peer, terminates TLS and forwards API requests to GF. Dashboard requests still pass through NPM with their original signed peer. See [operations](../../../../deploy/central/README.md) for checks and rollback.
+
+Docker maps 18444 to 4443 and 18443 to 443. The APIBond proxy host adds `listen 4443 ssl proxy_protocol;` and sets these headers inside `location ^~ /v1/` on both listeners.
 
 ```nginx
 proxy_set_header X-Apibond-Domain "1";
@@ -22,7 +24,7 @@ proxy_set_header X-Apibond-Peer $proxy_protocol_addr;
 proxy_set_header X-Apibond-Lan-Proof $proxy_protocol_tlv_0xe0;
 ```
 
-The [gateway](../../../../crates/apibond-gateway/src/tokens/mod.rs) verifies the signature on loopback and checks the signed address against the LAN range. It ignores client IP claims in forwarding headers. Both native processes read the same random secret from `work/live/.apibond/ingress.key`. Restart both after rotating it. The Windows task `ApibondRust-Https-Ingress` starts the listener at sign-in. If it stops, all sites on 443 lose HTTPS. Check `work/live/runtime-logs/https-ingress.log` and the task state first.
+The [GF listener](../../../../crates/apibond-gateway/src/ingress.rs) restricts port 18181 to the configured proxy. The [gateway](../../../../crates/apibond-gateway/src/tokens/mod.rs) verifies the signature and checks the signed address against the LAN range. It ignores client IP claims in forwarding headers. After rotating `work/live/.apibond/ingress.key`, restart the gateway, the Windows listener and the native endpoint with the same key. The Windows task `ApibondRust-Https-Ingress` starts the listener at sign-in. If it stops, all sites on 443 lose HTTPS. Check `work/live/runtime-logs/https-ingress.log` and the task state first.
 
 ## Usage
 

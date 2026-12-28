@@ -56,6 +56,7 @@ pub(crate) enum Change {
 
 pub(crate) struct Access {
     pub(crate) scope: Scope,
+    pub(crate) lan: bool,
     token: Option<Arc<Token>>,
 }
 
@@ -133,7 +134,7 @@ impl Store {
         for name in &settings.headers {
             headers.remove(name.as_str());
         }
-        Ok(Access { scope, token })
+        Ok(Access { scope, lan, token })
     }
 
     pub(crate) fn view(&self, config: &Config) -> Value {

@@ -64,7 +64,9 @@ impl Pending {
         }
         let n = self.bytes + bytes.len() as u64;
         let complete = self.received + 1 == head.count as usize;
-        if n > self.total || (complete && n != self.total) {
+        // A prefix must leave room for every outstanding, non-empty part.
+        let missing = head.count as u64 - self.received as u64 - 1;
+        if n > self.total - missing || (complete && n != self.total) {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid total part length"));
         }
         *slot = Some(Bytes::from_owner(Buffer { _reservation: self.reservation.clone(), data: bytes.clone() }));
@@ -107,6 +109,13 @@ pub(super) enum Lookup {
     Disk,
     Pending,
     Complete(Series),
+}
+
+pub(super) enum Chunk {
+    Probe,
+    Disk,
+    Pending,
+    Ready(Bytes),
 }
 
 impl Cache {
@@ -155,6 +164,29 @@ impl Cache {
         let entry = self.active.entry(head.series.clone()).or_insert_with(|| Entry { updated: Instant::now(), memory: if resume_spill { None } else { Pending::reserve(head, &self.remaining) } });
         entry.updated = Instant::now();
         entry.memory.as_mut().map(|memory| memory.insert(head, bytes)).transpose()
+    }
+
+    // Retain original slots to check duplicates even after yielding a prefix.
+    pub(super) fn chunk(&mut self, id: &str, count: u32, len: u64, index: u32) -> Result<Chunk, String> {
+        if self.retired(id) {
+            return Err("the request body's series has been retired".into());
+        }
+        let Some(entry) = self.active.get(id) else {
+            return if index == 0 { Ok(Chunk::Probe) } else { Err("body series disappeared".into()) };
+        };
+        let Some(pending) = &entry.memory else { return Ok(Chunk::Disk) };
+        if pending.total != len || pending.slots.len() != count as usize {
+            return Err("body series does not match the call".into());
+        }
+        let Some(bytes) = pending.slots[index as usize].clone() else { return Ok(Chunk::Pending) };
+        if index + 1 == count {
+            if pending.received != pending.slots.len() {
+                return Ok(Chunk::Pending);
+            }
+            self.active.remove(id);
+            self.consumed(id);
+        }
+        Ok(Chunk::Ready(bytes))
     }
 
     pub(super) fn lookup(&mut self, id: &str, count: u32, len: u64) -> Result<Lookup, String> {

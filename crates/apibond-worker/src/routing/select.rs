@@ -30,17 +30,38 @@ pub struct Selection {
     pub upstream_model: String,
     pub(crate) capacity: BackendGuard,
     session: Option<(Arc<Pool>, SessionKey, u64)>,
+    provisional: bool,
     auto_session: Option<(Arc<Shared>, SessionKey)>,
 }
 
-impl Drop for Selection {
-    fn drop(&mut self) {
+impl Selection {
+    pub(crate) fn confirm_session(&self) {
         if let Some((pool, key, binding)) = &self.session
             && let Some(entry) = pool.sessions.lock().entries.get_mut(key)
             && entry.binding == *binding
         {
-            entry.active = entry.active.saturating_sub(1);
+            entry.provisional = false;
             entry.last = Instant::now();
+        }
+    }
+}
+
+impl Drop for Selection {
+    fn drop(&mut self) {
+        if let Some((pool, key, binding)) = &self.session {
+            let mut sessions = pool.sessions.lock();
+            let entry = if self.provisional { sessions.entries.peek_mut(key) } else { sessions.entries.get_mut(key) };
+            if let Some(entry) = entry
+                && entry.binding == *binding
+            {
+                entry.active = entry.active.saturating_sub(1);
+                if !self.provisional {
+                    entry.last = Instant::now();
+                }
+                if entry.active == 0 && entry.provisional {
+                    sessions.remove(key);
+                }
+            }
         }
         if let Some((shared, key)) = &self.auto_session
             && let Some(entry) = shared.auto_sessions.as_ref().expect("enabled auto session store").lock().get_mut(key)
@@ -143,11 +164,16 @@ impl Routing {
     }
 
     pub(crate) fn try_select(&self, r: &Route<'_>) -> Result<Option<Selection>, RouteError> {
+        self.try_select_with_session(r, false)
+    }
+
+    pub(crate) fn try_select_with_session(&self, r: &Route<'_>, provisional: bool) -> Result<Option<Selection>, RouteError> {
         let pool = self.pools.get(r.alias).ok_or_else(|| RouteError::new(404, "unknown public model"))?;
         let mut sessions = pool.sessions.lock();
         let key = r.session.map(|s| (r.scope, s.to_string()));
+        let ttl = Duration::from_secs(self.config.routing.session_ttl_secs);
         if let Some(k) = &key {
-            let expire = sessions.entries.get(k).is_some_and(|s| s.active == 0 && s.last.elapsed() > Duration::from_secs(self.config.routing.session_ttl_secs));
+            let expire = sessions.entries.peek(k).is_some_and(|s| s.active == 0 && s.last.elapsed() >= ttl);
             if expire {
                 sessions.remove(k);
             }
@@ -161,8 +187,13 @@ impl Routing {
             }
             forced = Some(index);
         }
-        let pinned = if let Some(session) = key.as_ref().and_then(|k| sessions.entries.get(k)) {
+        let pinned = if let Some(session) = key.as_ref().and_then(|k| sessions.entries.peek(k)) {
             let binding = pool.bindings.iter().find(|binding| binding.identity == session.binding);
+            // An unverified prefix cannot authorize a stateful request or
+            // choose its backend. Selection drop wakes this waiter.
+            if session.provisional && !provisional && (explicit.is_none() || explicit != binding.map(|b| b.backend)) {
+                return Ok(None);
+            }
             binding.map(|binding| binding.backend)
         } else {
             None
@@ -251,7 +282,7 @@ impl Routing {
                     sessions.remove(k);
                 }
                 if !sessions.entries.contains(k) && sessions.entries.len() >= self.config.routing.max_sessions_per_model {
-                    let evict = sessions.entries.iter().rev().find(|(_, s)| s.active == 0).map(|(k, _)| k.clone());
+                    let evict = sessions.entries.iter().rev().find(|(_, s)| s.active == 0 && (!provisional || s.last.elapsed() >= ttl)).map(|(k, _)| k.clone());
                     match evict {
                         Some(old) => sessions.remove(&old),
                         None => return Err(RouteError::new(503, "session table is full")),
@@ -259,11 +290,15 @@ impl Routing {
                 }
                 if !sessions.entries.contains(k) {
                     *sessions.counts.entry(binding.identity).or_default() += 1;
-                    sessions.entries.put(k.clone(), Session { binding: binding.identity, last: Instant::now(), active: 0 });
+                    sessions.entries.put(k.clone(), Session { binding: binding.identity, last: Instant::now(), active: 0, provisional });
                 }
-                if let Some(entry) = sessions.entries.get_mut(k) {
+                let entry = if provisional { sessions.entries.peek_mut(k) } else { sessions.entries.get_mut(k) };
+                if let Some(entry) = entry {
+                    entry.provisional &= provisional;
                     entry.active += 1;
-                    entry.last = Instant::now();
+                    if !provisional {
+                        entry.last = Instant::now();
+                    }
                 }
             }
             sessions.cursor = (position + 1) % count;
@@ -273,6 +308,7 @@ impl Routing {
                 upstream_model: binding.model.clone(),
                 capacity,
                 session: key.map(|k| (pool.clone(), k, binding.identity)),
+                provisional,
                 auto_session: None,
             }));
         }

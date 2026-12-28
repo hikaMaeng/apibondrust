@@ -1,10 +1,11 @@
 //! One HTTP request to one call event (the original `dispatch`, HTTP half).
 //!
 //! Authentication precedes body reads. Large bodies can stage incomplete
-//! PART series while arriving. Only a validated, authorized request can
-//! register a CALL, which the worker then routes to a backend.
+//! PART series while arriving. By default validation precedes CALL.
+//! Opt-in fixed LAN routes can overlap transfer up to the last part.
 
 mod music;
+mod pipeline;
 
 use crate::Gateway;
 use crate::accept::{self, Accepted, Parts, Pending};
@@ -68,6 +69,12 @@ pub(crate) async fn status(gw: &Gateway) -> Result<Response, ApiError> {
 async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, incoming: bool, mut observation: Option<&mut Observation>) -> Result<Response, ApiError> {
     let path = request.uri().path().to_string();
     let method = request.method().clone();
+    let pipeline = match header(request.headers(), "x-apibond-pipeline")?.as_deref() {
+        None | Some("false") => false,
+        Some("true") if incoming && method == Method::POST && path == pipeline::CHAT && request.uri().query().is_none() => true,
+        Some("true") => return Err(failure(400, "pipelining requires POST /v1/chat/completions without a query")),
+        _ => return Err(failure(400, "x-apibond-pipeline must be true or false")),
+    };
     if method == Method::GET && (path == "/v1/models" || path.starts_with("/v1/models/")) {
         return crate::models::filtered_response(&gw.config, request.uri(), request.headers(), |model| access.allows(model, &gw.config));
     }
@@ -97,6 +104,9 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
     };
     if raw && !ep.raw_allowed {
         return Err(failure(400, "raw mode is only available for Chat/Messages creation"));
+    }
+    if raw && pipeline {
+        return Err(failure(400, "pipelining requires inspected JSON"));
     }
     if raw && access.restricted(&gw.config) {
         return Err(failure(403, "raw requests require a token with all models enabled"));
@@ -138,6 +148,10 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
         let mut budget = gw.buffer.clone().try_acquire_many_owned(reserve as u32).map_err(|_| failure(503, "buffered JSON memory budget exhausted"))?;
         let body = original_body.take().unwrap_or_default();
         let idle_ms = gw.config.transport.json_body_idle_timeout_ms;
+        if pipeline {
+            let route = pipeline::Route::check(&gw, access, &parts.headers, header_model, explicit, header_session, content_length)?;
+            return route.relay(&gw, body, budget, request_permit.expect("external request"), observation).await;
+        }
         let (pieces, total) = if let Some(len) = content_length {
             let events = &gw.config.events;
             // Music rewrites the request. Restricted tokens require the model

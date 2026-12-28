@@ -25,7 +25,7 @@ mod memory;
 
 use apibond_wire::{PartHead, part::valid_series};
 use bytes::Bytes;
-use memory::{Cache, Lookup};
+use memory::{Cache, Chunk, Lookup};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::io;
@@ -45,6 +45,7 @@ pub struct PartStore {
     cache: Mutex<Cache>,
     budget: usize,
     memory_series: AtomicU64,
+    streaming_series: AtomicU64,
     file_series: AtomicU64,
 }
 
@@ -53,6 +54,7 @@ pub struct Stats {
     pub budget_bytes: usize,
     pub reserved_bytes: usize,
     pub memory_series: u64,
+    pub streaming_series: u64,
     pub file_series: u64,
 }
 
@@ -104,6 +106,7 @@ impl PartStore {
             cache: Mutex::new(Cache::new(bytes, keep)),
             budget: bytes,
             memory_series: AtomicU64::new(0),
+            streaming_series: AtomicU64::new(0),
             file_series: AtomicU64::new(0),
         }
     }
@@ -114,7 +117,13 @@ impl PartStore {
 
     /// Series counters include only fully checked bodies handed to a relay.
     pub fn stats(&self) -> Stats {
-        Stats { budget_bytes: self.budget, reserved_bytes: self.reserved_bytes(), memory_series: self.memory_series.load(Ordering::Relaxed), file_series: self.file_series.load(Ordering::Relaxed) }
+        Stats {
+            budget_bytes: self.budget,
+            reserved_bytes: self.reserved_bytes(),
+            memory_series: self.memory_series.load(Ordering::Relaxed),
+            streaming_series: self.streaming_series.load(Ordering::Relaxed),
+            file_series: self.file_series.load(Ordering::Relaxed),
+        }
     }
 
     pub(crate) fn pin<'a>(&'a self, id: &'a str) -> Pin<'a> {
@@ -176,9 +185,7 @@ impl PartStore {
             break cache.put(head, bytes, resume_spill)?;
         };
         if let Some(won) = memory {
-            if won {
-                self.wake(&head.series);
-            }
+            self.wake(&head.series);
             return Ok(won);
         }
         let result = self.put_file(head, bytes).await;
@@ -250,6 +257,44 @@ impl PartStore {
             self.wake(&head.series);
         }
         Ok(won)
+    }
+
+    /// None on the first read selects the existing, fully checked disk path.
+    pub(crate) async fn chunk(&self, id: &str, count: u32, len: u64, index: u32, deadline: Instant) -> Result<Option<Bytes>, String> {
+        valid_series(id).map_err(|e| e.to_string())?;
+        if count < 2 || index >= count || len < u64::from(count) {
+            return Err("invalid streaming body dimensions".into());
+        }
+        if self.budget == 0 {
+            return Ok(None);
+        }
+        let pin = self.pin(id);
+        loop {
+            let notified = pin.wake.wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let state = self.cache.lock().chunk(id, count, len, index)?;
+            match state {
+                Chunk::Ready(bytes) => {
+                    if index + 1 == count {
+                        self.memory_series.fetch_add(1, Ordering::Relaxed);
+                        self.streaming_series.fetch_add(1, Ordering::Relaxed);
+                    }
+                    return Ok(Some(bytes));
+                }
+                Chunk::Disk => return Ok(None),
+                Chunk::Pending => {}
+                Chunk::Probe => {
+                    if self.aborted(id).await.map_err(|e| e.to_string())? {
+                        return Err("body series aborted".into());
+                    }
+                    if tokio::fs::try_exists(self.dir(id)).await.map_err(|e| e.to_string())? {
+                        return Ok(None);
+                    }
+                }
+            }
+            tokio::time::timeout_at(deadline.into(), notified).await.map_err(|_| "request body part did not arrive before the call deadline")?;
+        }
     }
 
     /// Waits until series `id` of `count` parts and `len` bytes is complete, or `deadline`.

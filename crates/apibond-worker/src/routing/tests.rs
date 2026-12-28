@@ -15,6 +15,70 @@ fn route<'a>(alias: &'a str, session: Option<&'a str>) -> Route<'a> {
 }
 
 #[test]
+fn an_incomplete_upload_releases_only_its_own_new_pin() {
+    let mut cfg = config();
+    cfg.backends.get_mut("server-a").unwrap().capacity = 3;
+    let app = Routing::new(cfg, &ProcessEnv).unwrap();
+    let mut request = route("bonded-model", Some("upload"));
+    request.explicit = Some("server-a");
+    let sessions = &app.pools["bonded-model"].sessions;
+    let select = || app.try_select_with_session(&request, true).unwrap().unwrap();
+    let (first, second) = (select(), select());
+    drop(first);
+    assert_eq!(sessions.lock().entries.len(), 1);
+    drop(second);
+    assert!(sessions.lock().entries.is_empty());
+    assert!(sessions.lock().counts.is_empty());
+    let (first, second) = (select(), select());
+    second.confirm_session();
+    drop((first, second));
+    drop(select());
+    assert_eq!(sessions.lock().entries.len(), 1);
+    assert_eq!(sessions.lock().entries.peek_lru().unwrap().1.active, 0);
+}
+
+#[test]
+fn provisional_upload_cannot_evict_a_live_pin_but_can_reclaim_expired_slots() {
+    let mut cfg = config();
+    cfg.limits.max_open_requests = 1;
+    cfg.routing.max_sessions_per_model = 2;
+    cfg.routing.session_ttl_secs = 1;
+    let ttl = std::time::Duration::from_secs(cfg.routing.session_ttl_secs);
+    let app = Routing::new(cfg, &ProcessEnv).unwrap();
+    drop(app.try_select(&route("bonded-model", Some("old"))).unwrap().unwrap());
+    drop(app.try_select(&route("bonded-model", Some("live"))).unwrap().unwrap());
+    let mut upload = route("bonded-model", Some("new"));
+    upload.explicit = Some("server-a");
+    assert!(matches!(app.try_select_with_session(&upload, true), Err(RouteError { status: 503, .. })));
+    let sessions = &app.pools["bonded-model"].sessions;
+    sessions.lock().entries.get_mut(&([0; 32], "old".into())).unwrap().last -= ttl;
+    drop(app.try_select_with_session(&upload, true).unwrap().unwrap());
+    assert_eq!(sessions.lock().entries.len(), 1);
+    assert!(sessions.lock().entries.contains(&([0; 32], "live".into())));
+}
+
+#[tokio::test]
+async fn stateful_request_waits_and_cannot_use_an_abandoned_upload_as_a_pin() {
+    let mut cfg = config();
+    cfg.backends.get_mut("server-a").unwrap().capacity = 3;
+    let app = Routing::new(cfg, &ProcessEnv).unwrap();
+    let mut upload = route("bonded-model", Some("shared"));
+    upload.explicit = Some("server-a");
+    let mut stateful = route("bonded-model", Some("shared"));
+    stateful.needs_pin = true;
+    let first = app.try_select_with_session(&upload, true).unwrap().unwrap();
+    let waiting = app.select_wait(&stateful, Instant::now() + std::time::Duration::from_secs(1));
+    tokio::pin!(waiting);
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    drop(first);
+    assert!(matches!(waiting.await, Err(RouteError { status: 409, .. })));
+    let second = app.try_select_with_session(&upload, true).unwrap().unwrap();
+    drop(app.try_select(&upload).unwrap().unwrap());
+    drop(second);
+    assert_eq!(app.try_select(&stateful).unwrap().unwrap().backend.id, "server-a");
+}
+
+#[test]
 fn priorities_order_idle_backends_per_model_and_break_ties_by_registration() {
     let mut config = config();
     config.backends.get_mut("server-b").unwrap().capacity = 2;

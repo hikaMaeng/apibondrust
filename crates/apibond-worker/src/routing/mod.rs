@@ -91,6 +91,7 @@ struct Session {
     binding: u64,
     last: Instant,
     active: usize,
+    provisional: bool,
 }
 
 struct AutoSession {
@@ -211,7 +212,7 @@ impl Routing {
         };
         if let Some(session) = session {
             let key = (scope, session.to_string());
-            if let Some(pool) = self.pools.values().find(|pool| supported(pool) && pool.sessions.lock().entries.contains(&key)) {
+            if let Some(pool) = self.pools.values().find(|pool| supported(pool) && pool.sessions.lock().entries.peek(&key).is_some_and(|s| !s.provisional)) {
                 return Some(&pool.alias);
             }
         }

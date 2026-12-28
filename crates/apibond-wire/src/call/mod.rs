@@ -7,7 +7,7 @@
 //! request headers (already cleaned of hop-by-hop and inbound credentials)
 //! travel in the header block, and the body is the frame's body — or, when
 //! it is larger than one event may carry, a reference to a chunk series
-//! ([`BodyRef::Series`], see [`crate::part`]).
+//! ([`BodyRef::Series`] or [`BodyRef::Streaming`], see [`crate::part`]).
 
 use crate::frame::{self, Headers, WireError};
 use crate::{Api, Capability};
@@ -22,6 +22,10 @@ pub enum BodyRef {
     Inline,
     /// The body was sent as `count` parts of series `id`, `len` bytes in all.
     Series { id: String, count: u32, len: u64 },
+    /// Routing is fixed before the upload finishes. Parts may arrive before
+    /// or after the call. The gateway withholds the final part until validation
+    /// succeeds. A worker may send an ordered prefix while awaiting that part.
+    Streaming { id: String, count: u32, len: u64 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +125,11 @@ mod tests {
         let payload = Bytes::from(head.encode(&headers, b""));
         let (decoded, decoded_headers, body) = CallHead::decode(&payload).unwrap();
         assert_eq!(decoded, head);
+        assert_eq!(decoded_headers, headers);
+        assert!(body.is_empty());
+        let streaming = CallHead { body: BodyRef::Streaming { id: "series-2".into(), count: 3, len: 10_000_000 }, ..head };
+        let (decoded, decoded_headers, body) = CallHead::decode(&Bytes::from(streaming.encode(&headers, b""))).unwrap();
+        assert_eq!(decoded, streaming);
         assert_eq!(decoded_headers, headers);
         assert!(body.is_empty());
     }
