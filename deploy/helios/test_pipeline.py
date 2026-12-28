@@ -40,12 +40,20 @@ class ReleasePipelineTests(unittest.TestCase):
             route.assert_called_once_with(False)
             doc = remote.read(path)
             self.assertEqual(doc['runtime'], {'worker_threads': 8, 'signed_ingress': remote.INGRESS})
-            self.assertEqual(remote.INGRESS, {'listen': '192.168.0.128:18181', 'proxy_ip': '192.168.0.6'})
+            self.assertEqual(remote.INGRESS, {'listen': '192.168.0.128:18181', 'proxy_ip': '192.168.0.19'})
             self.assertFalse((path.parent / '.apibond').exists())
             self.assertEqual(doc['events'], {'servers': ['server'], 'part_memory_bytes': 256 * 1024 * 1024})
             remote.restore_ingress(self.root)
             route.assert_called_with(True)
             self.assertEqual(path.read_bytes(), original)
+
+    def test_ingress_preserves_dell_and_rejects_the_old_proxy(self):
+        ingress = {'listen': '192.168.0.128:18181', 'proxy_ip': '192.168.0.19'}
+        doc = {'runtime': {'signed_ingress': ingress}, 'events': {'part_memory_bytes': 0}}
+        self.assertEqual(remote.ingress_config(doc, None)['runtime']['signed_ingress'], ingress)
+        doc['runtime']['signed_ingress'] = {**ingress, 'proxy_ip': '192.168.0.6'}
+        with self.assertRaisesRegex(RuntimeError, 'Unexpected proxy'):
+            remote.ingress_config(doc, None)
 
     def test_ingress_does_not_override_operator_memory_or_restore_an_absent_rule(self):
         path = self.ingress_fixture({'events': {'part_memory_bytes': 0}})
