@@ -2,7 +2,7 @@
 
 운영 호스트는 GF(`DESKTOP-2G4A3A8`)다. 공개 주소는 [API](https://apibond.neurondev.net/v1), [대시보드](https://apibond.neurondev.net/admin/)다. 기존 배포 스크립트 경로와 npm 명령은 호환성을 위해 유지하며 모두 GF에 연결한다.
 
-운영 루트는 `C:\Services\APIBond`다. `app`에 실행 파일과 운영 데이터, `ops`에 예약 작업 스크립트, `logs`에 출력 기록을 둔다. GF는 고정 볼륨이 C: 하나뿐이어서 감시 기록도 `C:\Services\APIBond-Recovery`에 보관한다. 디스크 장애 시 두 폴더가 함께 영향을 받는다.
+GF의 공용 바탕화면에서 `APIBond` 폴더를 연다. 실제 경로는 `C:\Users\Public\Desktop\APIBond`다. 운영 파일을 변경하려면 관리자 권한이 필요하다. `deployments`에는 배포 ID별 후보와 전환 기록이 있다. `app`에 실행 파일과 운영 데이터, `ops`에 예약 작업 스크립트, `logs`에 출력 기록을 둔다. GF는 고정 볼륨이 C: 하나뿐이어서 감시 기록도 `C:\Services\APIBond-Recovery`에 보관한다. 디스크 장애 시 두 폴더가 함께 영향을 받는다.
 
 ## 개발을 마칠 때
 

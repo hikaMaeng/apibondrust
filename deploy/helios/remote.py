@@ -20,7 +20,7 @@ from zipfile import ZipFile
 
 from artifact import BINARIES, MANAGERS, RUN_ID, catalog, digest, package, unpack, verify_tree, write_json
 
-ROOT = Path(r'C:\Services\APIBond')
+ROOT = Path(r'C:\Users\Public\Desktop\APIBond')
 APP = ROOT / 'app'
 LIVE = APP / 'work/live'
 WEB = APP / 'dashboard/apps/dashboard'

@@ -28,8 +28,8 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 RUNS = REPO / 'work/helios-deploy/runs'
 CANDIDATE = RUNS.parent / 'gf-candidate.json'
-REMOTE = r'C:\Services\APIBond'
-REMOTE_SCP = 'C:/Services/APIBond'
+REMOTE = r'C:\Users\Public\Desktop\APIBond'
+REMOTE_SCP = Path(REMOTE).as_posix()
 SSH = ['-i', str(Path.home() / '.ssh/id_ed25519'), '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3']
 API = 'https://apibond.neurondev.net'
 LAN_CURL = ['curl.exe', '-fsS', '--resolve', 'apibond.neurondev.net:443:192.168.0.6']

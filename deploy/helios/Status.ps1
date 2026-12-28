@@ -4,7 +4,7 @@ $remote = @'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 if ($env:COMPUTERNAME -ne 'DESKTOP-2G4A3A8') { throw 'Wrong host' }
-$root = 'C:\Services\APIBond\app'
+$root = 'C:\Users\Public\Desktop\APIBond\app'
 & "$root\runtime\python\python.exe" "$root\deploy\apibond-live.py" status
 if ($LASTEXITCODE) { throw 'Runtime status failed' }
 Get-ScheduledTask -TaskName 'APIBond-GF-*' | ForEach-Object {

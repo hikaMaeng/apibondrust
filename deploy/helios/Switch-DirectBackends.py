@@ -7,7 +7,7 @@ from urllib.parse import urlsplit, urlunsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
 
-ROOT = Path(r'C:\Services\APIBond\app')
+ROOT = Path(r'C:\Users\Public\Desktop\APIBond\app')
 BRIDGE = 'http://127.0.0.1:18183'
 CENTRAL = '192.168.0.6'
 PORTS = {

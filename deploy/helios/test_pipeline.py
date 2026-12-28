@@ -233,7 +233,11 @@ class ReleasePipelineTests(unittest.TestCase):
 
     def test_gf_destination_and_task_identity(self):
         self.assertEqual(Path(deploy.REMOTE), remote.ROOT)
-        self.assertEqual(remote.ROOT.as_posix(), 'C:/Services/APIBond')
+        self.assertEqual(remote.ROOT.as_posix(), 'C:/Users/Public/Desktop/APIBond')
+        self.assertEqual(deploy.REMOTE_SCP, remote.ROOT.as_posix())
+        for name in ('Recover-Deployment.ps1', 'Status.ps1', 'Switch-DirectBackends.py'):
+            with self.subTest(script=name):
+                self.assertIn(deploy.REMOTE, (deploy.HERE / name).read_text(encoding='utf-8-sig'))
         self.assertTrue(all(task.startswith('APIBond-GF-') for task in remote.TASKS))
         self.assertEqual(deploy.CANDIDATE.name, 'gf-candidate.json')
         with patch.object(deploy, 'call', return_value=Mock(stdout='ok')) as call:

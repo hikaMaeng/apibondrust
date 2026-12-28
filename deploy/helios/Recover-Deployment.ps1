@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$root = 'C:\Services\APIBond'
+$root = 'C:\Users\Public\Desktop\APIBond'
 if ($env:COMPUTERNAME -ne 'DESKTOP-2G4A3A8') { throw 'Wrong host' }
 $active = Join-Path $root 'deployments\active.json'
 if (!(Test-Path -LiteralPath $active)) { return }
