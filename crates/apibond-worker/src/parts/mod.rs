@@ -40,7 +40,7 @@ const COMPLETE: &str = "complete";
 pub struct PartStore {
     root: PathBuf,
     keep: Duration,
-    waiters: Mutex<HashMap<String, Arc<Notify>>>,
+    waiters: Mutex<HashMap<String, Arc<Reader>>>,
     temp: AtomicU64,
     cache: Mutex<Cache>,
     budget: usize,
@@ -56,10 +56,16 @@ pub struct Stats {
     pub file_series: u64,
 }
 
+#[derive(Default)]
+struct Reader {
+    wake: Notify,
+    file: Mutex<Option<std::fs::File>>,
+}
+
 pub(crate) struct Pin<'a> {
     store: &'a PartStore,
     id: &'a str,
-    wake: Arc<Notify>,
+    wake: Arc<Reader>,
 }
 
 impl Drop for Pin<'_> {
@@ -112,7 +118,7 @@ impl PartStore {
     }
 
     pub(crate) fn pin<'a>(&'a self, id: &'a str) -> Pin<'a> {
-        let wake = self.waiters.lock().entry(id.to_owned()).or_insert_with(|| Arc::new(Notify::new())).clone();
+        let wake = self.waiters.lock().entry(id.to_owned()).or_default().clone();
         Pin { store: self, id, wake }
     }
 
@@ -144,7 +150,11 @@ impl PartStore {
                 tokio::fs::write(self.abort_marker(&head.series), []).await?;
                 self.cache.lock().marker_published();
             }
-            self.remove(&head.series).await;
+            let disk = self.cache.lock().retire(&head.series, true);
+            self.wake(&head.series);
+            if disk {
+                self.discard_files(&head.series).await;
+            }
             return Ok(false);
         }
         if head.index >= head.count || head.count as u64 > head.total || bytes.is_empty() || bytes.len() as u64 > head.total {
@@ -173,7 +183,7 @@ impl PartStore {
         }
         let result = self.put_file(head, bytes).await;
         if self.aborted(&head.series).await? {
-            let _ = tokio::fs::remove_dir_all(self.dir(&head.series)).await;
+            self.discard_files(&head.series).await;
             return Ok(false);
         }
         result
@@ -192,8 +202,26 @@ impl PartStore {
 
     fn wake(&self, id: &str) {
         if let Some(wake) = self.waiters.lock().get(id) {
-            wake.notify_waiters();
+            wake.wake.notify_waiters();
         }
+    }
+
+    // CLAIM and ABORT can land in different processes. A relay keeps the
+    // completion file locked across lazy opens of subsequent body parts.
+    async fn discard_files(&self, id: &str) {
+        let dir = self.dir(id);
+        let _guard = match tokio::fs::File::open(dir.join(COMPLETE)).await {
+            Ok(file) => {
+                let file = file.into_std().await;
+                if file.try_lock().is_err() {
+                    return;
+                }
+                Some(file)
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(_) => return,
+        };
+        let _ = tokio::fs::remove_dir_all(dir).await;
     }
 
     async fn put_file(&self, head: &PartHead, bytes: &Bytes) -> io::Result<bool> {
@@ -233,7 +261,7 @@ impl PartStore {
         let dir = self.dir(id);
         let pin = self.pin(id);
         loop {
-            let notified = pin.wake.notified();
+            let notified = pin.wake.wake.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
             let disk = match self.cache.lock().lookup(id, count, len)? {
@@ -248,10 +276,16 @@ impl PartStore {
                 return Err("body series aborted".into());
             }
             if disk && tokio::fs::try_exists(dir.join(COMPLETE)).await.unwrap_or(false) {
+                let file = tokio::fs::File::open(dir.join(COMPLETE)).await.map_err(|e| e.to_string())?.into_std().await;
+                file.try_lock_shared().map_err(|e| e.to_string())?;
+                if self.aborted(id).await.map_err(|e| e.to_string())? {
+                    return Err("body series aborted".into());
+                }
                 let series = Self::scan(&dir, count).await.map_err(|e| format!("cannot read the body's parts: {e}"))?.ok_or("the body's parts are incomplete")?;
                 if series.len != len {
                     return Err(format!("the body's parts hold {} bytes, the call announced {len}", series.len));
                 }
+                *pin.wake.file.lock() = Some(file);
                 self.file_series.fetch_add(1, Ordering::Relaxed);
                 return Ok(series);
             }
@@ -269,12 +303,14 @@ impl PartStore {
         if valid_series(id).is_err() {
             return;
         }
-        let disk = self.cache.lock().retire(id);
+        let aborted = self.aborted(id).await.unwrap_or(false);
+        let disk = self.cache.lock().retire(id, aborted);
         if let Some(wake) = self.waiters.lock().remove(id) {
-            wake.notify_waiters();
+            wake.file.lock().take();
+            wake.wake.notify_waiters();
         }
         if disk {
-            let _ = tokio::fs::remove_dir_all(self.dir(id)).await;
+            self.discard_files(id).await;
         }
     }
 
@@ -310,7 +346,7 @@ impl PartStore {
             if stale && id.strip_suffix(".aborted").is_some_and(|s| valid_series(s).is_ok()) {
                 let _ = tokio::fs::remove_file(entry.path()).await;
             } else if stale && valid_series(id).is_ok() {
-                let _ = tokio::fs::remove_dir_all(entry.path()).await;
+                self.discard_files(id).await;
             }
         }
     }

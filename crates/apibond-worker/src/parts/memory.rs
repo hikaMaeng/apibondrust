@@ -174,9 +174,11 @@ impl Cache {
     }
 
     /// Returns true when files may need removing.
-    pub(super) fn retire(&mut self, id: &str) -> bool {
+    pub(super) fn retire(&mut self, id: &str, aborted: bool) -> bool {
         let disk = self.active.remove(id).map_or_else(|| !self.retired(id) || self.cancelled.contains(id), |entry| entry.memory.is_none());
-        self.consumed(id);
+        if !aborted {
+            self.consumed(id);
+        }
         disk
     }
 

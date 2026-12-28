@@ -246,7 +246,40 @@ async fn a_burst_of_aborts_cannot_evict_live_cancellations_and_pin_late_parts() 
     assert!(!store.put(&head("fresh", 0, 1, 1), &late).await.unwrap());
     assert_eq!(store.stats().memory_series, 1);
     assert_eq!(store.reserved_bytes(), 0);
+    // Saturate the independent completion list, then publish one more
+    // cancellation marker. It must not evict the oldest successful ID.
+    {
+        let mut cache = store.cache.lock();
+        for i in 1..8192 {
+            cache.retire(&format!("done-{i}"), false);
+        }
+    }
+    store.put(&PartHead::abort("overflow2".into()), &Bytes::new()).await.unwrap();
+    store.remove("overflow2").await;
+    assert!(!store.put(&head("fresh", 0, 1, 1), &late).await.unwrap());
+    assert_eq!(store.reserved_bytes(), 0);
     let restarted = PartStore::with_budget(root, Duration::from_secs(600), 8192);
     assert!(!restarted.put(&head("overflow", 1, 2, 2), &late).await.unwrap());
     assert_eq!(restarted.reserved_bytes(), 0);
+}
+
+#[tokio::test]
+async fn abort_does_not_delete_files_until_the_relay_releases_its_pin() {
+    let root = scratch("file-pin");
+    for (id, budget) in [("shared", 0), ("spill", 1)] {
+        let store = PartStore::with_budget(&root, Duration::from_secs(60), budget);
+        let other = PartStore::new(&root, Duration::from_secs(60));
+        let sender = if budget == 0 { &other } else { &store };
+        for i in 0..2 {
+            store.put(&head(id, i, 2, 2), &Bytes::from_static(b"X")).await.unwrap();
+        }
+        let _pin = store.pin(id);
+        let series = store.wait(id, 2, 2, Instant::now() + Duration::from_secs(1)).await.unwrap();
+        let Part::File(next) = &series.parts[1].0 else { panic!() };
+        sender.put(&PartHead::abort(id.into()), &Bytes::new()).await.unwrap();
+        sender.put(&head(id, 1, 2, 2), &Bytes::from_static(b"X")).await.unwrap();
+        assert_eq!(tokio::fs::read(next).await.unwrap(), b"X");
+        store.remove(id).await;
+        assert!(!store.dir(id).exists());
+    }
 }
