@@ -2,7 +2,7 @@
 
 apibond는 전용 ruvent 이벤트 서버와 워커, 게이트웨이를 한 릴리스로 설치한다. 운영 게이트웨이의 추론·관리 HTTP 포트는 `18180`, 이벤트 서버 주소는 `127.0.0.1:7400`이다. 채팅 등 다른 앱은 각자의 이벤트 서버 주소와 설정을 사용한다.
 
-현재 운영 환경은 헬리오스다. 실제 운영 배포는 [헬리오스 배포 절차](helios/README.md)에 따라 `powershell -NoProfile -File .\deploy\helios\Deploy-Helios.ps1`로 실행한다. 아래 설치 및 프로세스 관리 명령은 로컬 시험과 운영 장애 진단에 쓰는 저수준 명령이다.
+현재 운영 환경은 GF다. 실제 운영 배포는 [GF 배포 절차](helios/README.md)에 따라 `powershell -NoProfile -File .\deploy\helios\Deploy-GF.ps1`로 실행한다. 아래 설치 및 프로세스 관리 명령은 로컬 시험과 운영 장애 진단에 쓰는 저수준 명령이다.
 
 ## 릴리스 만들기
 

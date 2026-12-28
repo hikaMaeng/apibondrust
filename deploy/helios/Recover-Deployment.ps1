@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
-$root = 'C:\Users\USER\Desktop\APIBond'
-if ($env:COMPUTERNAME -ne 'DESKTOP-4U4V5A8') { throw 'Wrong host' }
+$root = 'C:\Services\APIBond'
+if ($env:COMPUTERNAME -ne 'DESKTOP-2G4A3A8') { throw 'Wrong host' }
 $active = Join-Path $root 'deployments\active.json'
 if (!(Test-Path -LiteralPath $active)) { return }
 $record = Get-Content -LiteralPath $active -Encoding UTF8 -Raw | ConvertFrom-Json

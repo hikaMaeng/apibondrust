@@ -180,6 +180,16 @@ class ReleasePipelineTests(unittest.TestCase):
             (run / 'payload/binaries/ruvent-server.exe').write_bytes(b'changed')
             self.assertIsNone(deploy.prior_binaries(metadata))
 
+    def test_gf_destination_and_task_identity(self):
+        self.assertEqual(Path(deploy.REMOTE), remote.ROOT)
+        self.assertEqual(remote.ROOT.as_posix(), 'C:/Services/APIBond')
+        self.assertTrue(all(task.startswith('APIBond-GF-') for task in remote.TASKS))
+        self.assertEqual(deploy.CANDIDATE.name, 'gf-candidate.json')
+        with patch.object(deploy, 'call', return_value=Mock(stdout='ok')) as call:
+            deploy.ssh('hostname')
+            self.assertIn('gf', call.call_args.args[0])
+            self.assertNotIn('helios', call.call_args.args[0])
+
     def test_path_guards(self):
         for name in ('../escape', 'host/../../escape', 'C:/file', 'web\\secret', 'manager/admin-token.dpapi', 'web/data/login.sqlite'):
             with self.subTest(name=name), self.assertRaises(ValueError):

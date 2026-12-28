@@ -1,4 +1,4 @@
-"""Apply a verified native release on Helios, with a recoverable activation journal."""
+"""Apply a verified native release on GF, with a recoverable activation journal."""
 
 import base64
 from contextlib import closing, contextmanager
@@ -18,7 +18,7 @@ from zipfile import ZipFile
 
 from artifact import BINARIES, MANAGERS, RUN_ID, catalog, digest, package, unpack, verify_tree, write_json
 
-ROOT = Path(r'C:\Users\USER\Desktop\APIBond')
+ROOT = Path(r'C:\Services\APIBond')
 APP = ROOT / 'app'
 LIVE = APP / 'work/live'
 WEB = APP / 'dashboard/apps/dashboard'
@@ -26,8 +26,8 @@ RUNS = ROOT / 'deployments'
 ACTIVE = RUNS / 'active.json'
 PYTHON = APP / 'runtime/python/python.exe'
 NODE = APP / 'runtime/node/node.exe'
-TASKS = ('APIBond-Helios-Runtime', 'APIBond-Helios-Bridge', 'APIBond-Helios-Dashboard')
-GATEWAY_RULE = 'APIBond Helios gateway from LAN'
+TASKS = ('APIBond-GF-Runtime', 'APIBond-GF-Bridge', 'APIBond-GF-Dashboard')
+GATEWAY_RULE = 'APIBond GF gateway from LAN'
 HTTP = build_opener(ProxyHandler({}))
 
 
@@ -148,7 +148,7 @@ def preflight(candidate, manifest):
         for name, exe, flag in (('node', NODE, '-v'), ('python', PYTHON, '--version')):
             installed = subprocess.check_output([exe, flag], text=True, timeout=15).strip()
             if installed != manifest['toolchain'][name]:
-                raise RuntimeError(f'Helios {name} version differs from build environment')
+                raise RuntimeError(f'GF {name} version differs from build environment')
     rt = runtime()
     if not verify_running():
         raise RuntimeError('Current installation is not healthy')
@@ -220,7 +220,7 @@ def select_releases(releases):
 def gate(run_id, enabled):
     name = 'APIBond-Deploy-Ingress-' + run_id
     if enabled:
-        powershell(f"if(!(Get-NetFirewallRule -DisplayName '{name}' -ErrorAction SilentlyContinue)){{New-NetFirewallRule -DisplayName '{name}' -Direction Inbound -Action Block -Protocol TCP -LocalAddress 192.168.0.31 -LocalPort 18180,18181,18182 | Out-Null}}")
+        powershell(f"if(!(Get-NetFirewallRule -DisplayName '{name}' -ErrorAction SilentlyContinue)){{New-NetFirewallRule -DisplayName '{name}' -Direction Inbound -Action Block -Protocol TCP -LocalAddress 192.168.0.128 -LocalPort 18180,18181,18182 | Out-Null}}")
     else:
         powershell(f"$rule=Get-NetFirewallRule -DisplayName '{name}' -ErrorAction SilentlyContinue; if($rule){{$rule | Remove-NetFirewallRule}}")
 
@@ -549,7 +549,7 @@ def export_installed(run):
 
 
 def main():
-    if os.environ.get('COMPUTERNAME', '').upper() != 'DESKTOP-4U4V5A8' or ROOT.resolve(strict=True) != ROOT:
+    if os.environ.get('COMPUTERNAME', '').upper() != 'DESKTOP-2G4A3A8' or ROOT.resolve(strict=True) != ROOT:
         raise RuntimeError('Wrong deployment host or root')
     action, run_id = sys.argv[1:3]
     if not RUN_ID.fullmatch(run_id):
