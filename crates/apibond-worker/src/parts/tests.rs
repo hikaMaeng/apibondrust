@@ -121,6 +121,47 @@ async fn reserved_series_stays_in_order_without_files_and_charges_outstanding_wr
 }
 
 #[tokio::test]
+async fn cancellation_is_seen_before_selection_and_with_an_unpolled_body() {
+    for budget in [0, 4096] {
+        let root = scratch(&format!("abort-watch-{budget}"));
+        let store = PartStore::with_budget(&root, Duration::from_secs(60), budget);
+        let other = PartStore::new(&root, Duration::from_secs(60));
+        let sender = if budget == 0 { &other } else { &store };
+        for id in ["early", "busy"] {
+            store.put(&head(id, 0, 2, 2), &Bytes::from_static(b"x")).await.unwrap();
+            let pin = store.pin(id);
+            let aborted = pin.aborted();
+            tokio::pin!(aborted);
+            if id == "busy" {
+                assert!(futures_util::poll!(&mut aborted).is_pending());
+            }
+            sender.put(&PartHead::abort(id.into()), &Bytes::new()).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(1), aborted).await.unwrap();
+            store.remove(id).await;
+            assert_eq!(store.reserved_bytes(), 0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn consuming_the_last_chunk_does_not_cancel_the_running_request() {
+    let store = PartStore::with_budget(scratch("abort-final"), Duration::from_secs(60), 4096);
+    let pin = store.pin("series");
+    let aborted = pin.aborted();
+    tokio::pin!(aborted);
+    store.put(&head("series", 0, 2, 2), &Bytes::from_static(b"x")).await.unwrap();
+    assert!(futures_util::poll!(&mut aborted).is_pending());
+    store.put(&head("series", 1, 2, 2), &Bytes::from_static(b"x")).await.unwrap();
+    for i in 0..2 {
+        store.chunk("series", 2, 2, i, Instant::now() + Duration::from_secs(1)).await.unwrap().unwrap();
+    }
+    assert!(futures_util::poll!(&mut aborted).is_pending());
+    store.put(&PartHead::abort("series".into()), &Bytes::new()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(1), aborted).await.unwrap();
+    assert_eq!(store.reserved_bytes(), 0);
+}
+
+#[tokio::test]
 async fn abort_works_before_during_and_after_arrival() {
     let root = scratch("abort");
     let store = PartStore::with_budget(&root, Duration::from_secs(60), 4096);

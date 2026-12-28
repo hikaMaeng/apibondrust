@@ -1,8 +1,8 @@
 //! One HTTP request to one call event (the original `dispatch`, HTTP half).
 //!
 //! Authentication precedes body reads. Large bodies can stage incomplete
-//! PART series while arriving. By default validation precedes CALL.
-//! Opt-in fixed LAN routes can overlap transfer up to the last part.
+//! PART series while arriving. Full validation precedes the last PART.
+//! Eligible LAN routes can overlap transfer up to the last part.
 
 mod music;
 mod pipeline;
@@ -69,9 +69,11 @@ pub(crate) async fn status(gw: &Gateway) -> Result<Response, ApiError> {
 async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, incoming: bool, mut observation: Option<&mut Observation>) -> Result<Response, ApiError> {
     let path = request.uri().path().to_string();
     let method = request.method().clone();
-    let pipeline = match header(request.headers(), "x-apibond-pipeline")?.as_deref() {
-        None | Some("false") => false,
-        Some("true") if incoming && method == Method::POST && path == pipeline::CHAT && request.uri().query().is_none() => true,
+    let chat = incoming && method == Method::POST && path == pipeline::CHAT && request.uri().query().is_none();
+    let mode = match header(request.headers(), "x-apibond-pipeline")?.as_deref() {
+        None if chat => pipeline::Mode::Automatic,
+        None | Some("false") => pipeline::Mode::Disabled,
+        Some("true") if chat => pipeline::Mode::Required,
         Some("true") => return Err(failure(400, "pipelining requires POST /v1/chat/completions without a query")),
         _ => return Err(failure(400, "x-apibond-pipeline must be true or false")),
     };
@@ -105,7 +107,7 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
     if raw && !ep.raw_allowed {
         return Err(failure(400, "raw mode is only available for Chat/Messages creation"));
     }
-    if raw && pipeline {
+    if raw && mode == pipeline::Mode::Required {
         return Err(failure(400, "pipelining requires inspected JSON"));
     }
     if raw && access.restricted(&gw.config) {
@@ -148,10 +150,16 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
         let mut budget = gw.buffer.clone().try_acquire_many_owned(reserve as u32).map_err(|_| failure(503, "buffered JSON memory budget exhausted"))?;
         let body = original_body.take().unwrap_or_default();
         let idle_ms = gw.config.transport.json_body_idle_timeout_ms;
-        if pipeline {
-            let route = pipeline::Route::check(&gw, access, &parts.headers, header_model, explicit, header_session, content_length)?;
-            return route.relay(&gw, body, budget, request_permit.expect("external request"), observation).await;
-        }
+        let mut upload = None;
+        let candidate = pipeline::Candidate { mode, access, headers: &parts.headers, alias: header_model.as_deref(), backend: explicit.as_deref(), session: header_session.as_deref() };
+        let early = match mode {
+            pipeline::Mode::Disabled => false,
+            pipeline::Mode::Automatic => candidate.eligible(&gw, content_length).is_ok(),
+            pipeline::Mode::Required => {
+                candidate.eligible(&gw, content_length)?;
+                true
+            }
+        };
         let (pieces, total) = if let Some(len) = content_length {
             let events = &gw.config.events;
             // Music rewrites the request. Restricted tokens require the model
@@ -159,7 +167,14 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
             if len > events.inline_body_bytes.max(events.part_bytes) && ep.api != Api::Music && !ep.opaque_url && !access.restricted(&gw.config) {
                 prefetch = Some(Pending::deferred(&gw, len)?);
             }
-            let data = accept::collect_known(body, len, idle_ms, prefetch.as_mut()).await?;
+            let data = if early {
+                let collect = candidate.collect(&gw, body, len, prefetch.as_mut().expect("eligible multi-part request"));
+                let (data, pending) = tokio::time::timeout(answer::Limits::of(&gw.config.events).start, collect).await.map_err(|_| failure(408, "pipeline upload deadline elapsed"))??;
+                upload = pending;
+                data
+            } else {
+                accept::collect_known(body, len, idle_ms, prefetch.as_mut()).await?
+            };
             (vec![data], len)
         } else {
             accept::collect_json(body, limit, idle_ms).await?
@@ -198,6 +213,24 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
         meta = inspected.map_err(|e| failure(400, e))?;
         if meta.model.is_none() && !ep.model_optional {
             return Err(failure(400, if ep.multipart_model { "multipart request requires a public model field" } else { "inspected creation requires a public model in JSON" }));
+        }
+        if let Some(upload) = upload {
+            // Only the uncommitted prefix may be abandoned. Keep all original
+            // headers and metadata for normal routing, with a fresh series ID.
+            let series = prefetch.take().expect("registered upload has a series");
+            match upload.matches(&gw, &meta) {
+                Ok(()) => {
+                    if let Some(observation) = observation {
+                        observation.model(meta.model.as_deref().expect("verified model"), pipeline::CHAT, meta.single_completion);
+                    }
+                    let (answer, guard, extra, limits) = upload.finish(&gw, series, &data).await?;
+                    drop(data);
+                    drop(budget);
+                    return answer::answer(answer, guard, request_permit, extra, limits).await;
+                }
+                Err(error) if mode == pipeline::Mode::Required => return Err(error),
+                Err(_) => {}
+            }
         }
         body_budget = Some(budget);
         inspected_body = Some(data);

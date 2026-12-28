@@ -167,6 +167,29 @@ impl Routing {
         self.try_select_with_session(r, false)
     }
 
+    // Check the worker's current snapshot after every capacity wait. A
+    // configuration reload may have changed the pool since the first part.
+    pub(crate) fn validate_upload_pool(&self, r: &Route<'_>) -> Result<(), RouteError> {
+        let pool = self.pools.get(r.alias).ok_or_else(|| RouteError::new(404, "unknown public model"))?;
+        let images = r.capabilities.contains(&Capability::ImageInput);
+        let mut found = false;
+        for binding in &pool.bindings {
+            let backend = &self.backends[binding.backend];
+            if r.explicit.is_some_and(|id| id != backend.id) {
+                continue;
+            }
+            let supports_images = binding.capabilities.as_ref().is_none_or(|caps| caps.contains(&Capability::ImageInput));
+            if !self.supports_binding(binding, r) || backend.config.auth.scheme == apibond_config::AuthScheme::ModuToken || supports_images != images {
+                return Err(RouteError::new(409, "backend pool does not match the streaming upload route"));
+            }
+            found = true;
+        }
+        if !found {
+            return Err(RouteError::new(400, "backend is not bound to this public model"));
+        }
+        Ok(())
+    }
+
     pub(crate) fn try_select_with_session(&self, r: &Route<'_>, provisional: bool) -> Result<Option<Selection>, RouteError> {
         let pool = self.pools.get(r.alias).ok_or_else(|| RouteError::new(404, "unknown public model"))?;
         let mut sessions = pool.sessions.lock();
@@ -279,6 +302,9 @@ impl Routing {
             let Some(capacity) = capacity else { continue };
             if let Some(k) = &key {
                 if sessions.entries.peek(k).is_some_and(|entry| entry.binding != binding.identity) {
+                    if provisional {
+                        return Err(RouteError::new(503, "changing a session binding requires a verified upload"));
+                    }
                     sessions.remove(k);
                 }
                 if !sessions.entries.contains(k) && sessions.entries.len() >= self.config.routing.max_sessions_per_model {

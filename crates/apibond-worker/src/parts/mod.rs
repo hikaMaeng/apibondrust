@@ -61,6 +61,7 @@ pub struct Stats {
 #[derive(Default)]
 struct Reader {
     wake: Notify,
+    abort: Notify,
     file: Mutex<Option<std::fs::File>>,
 }
 
@@ -68,6 +69,38 @@ pub(crate) struct Pin<'a> {
     store: &'a PartStore,
     id: &'a str,
     wake: Arc<Reader>,
+}
+
+impl Pin<'_> {
+    // The upstream may stop polling its request body while the TCP buffer
+    // is full. Watch cancellation independently, including before selection.
+    pub(crate) async fn aborted(&self) {
+        let aborted = self.wake.abort.notified();
+        tokio::pin!(aborted);
+        aborted.as_mut().enable();
+        if valid_series(self.id).is_err() {
+            return;
+        }
+        let probe = {
+            let cache = self.store.cache.lock();
+            if cache.retired(self.id) {
+                return;
+            }
+            cache.needs_probe(self.id).is_some()
+        };
+        if self.store.budget != 0 {
+            if !probe || !tokio::fs::try_exists(self.store.abort_marker(self.id)).await.unwrap_or(false) {
+                aborted.await;
+            }
+            return;
+        }
+        // A shared store can receive the marker in another process.
+        while !tokio::fs::try_exists(self.store.abort_marker(self.id)).await.unwrap_or(false) {
+            if tokio::time::timeout(Duration::from_millis(50), &mut aborted).await.is_ok() {
+                break;
+            }
+        }
+    }
 }
 
 impl Drop for Pin<'_> {
@@ -160,6 +193,9 @@ impl PartStore {
                 self.cache.lock().marker_published();
             }
             let disk = self.cache.lock().retire(&head.series, true);
+            if let Some(reader) = self.waiters.lock().get(&head.series) {
+                reader.abort.notify_waiters();
+            }
             self.wake(&head.series);
             if disk {
                 self.discard_files(&head.series).await;

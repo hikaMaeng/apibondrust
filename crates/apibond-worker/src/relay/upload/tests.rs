@@ -26,7 +26,7 @@ async fn put(store: &PartStore, id: &str, index: u32) -> bool {
 }
 
 #[test]
-fn only_fixed_stateless_chat_can_start_early() {
+fn stateless_chat_can_start_early_with_or_without_an_explicit_backend() {
     let (_, mut head, _) = fixture("route", 4096);
     validate(&head).unwrap();
     head.capabilities.push(Capability::ImageInput);
@@ -35,13 +35,18 @@ fn only_fixed_stateless_chat_can_start_early() {
     assert_eq!(validate(&head).unwrap_err().status, 400);
     head.raw = false;
     head.explicit = None;
+    validate(&head).unwrap();
+    head.explicit = Some(String::new());
+    assert!(validate(&head).is_err());
+    head.explicit = None;
+    head.session = None;
     assert!(validate(&head).is_err());
 }
 
 #[tokio::test]
 async fn prefix_is_readable_before_the_rest_and_out_of_order_parts_are_not_reordered_on_wire() {
     let (store, head, deadline) = fixture("ordered", 4096);
-    let prepare = prepare(store.clone(), &head, "actual-model", deadline);
+    let prepare = prepare(store.clone(), &head, "actual-model", deadline, None);
     tokio::pin!(prepare);
     assert!(futures_util::poll!(&mut prepare).is_pending());
     assert!(!put(&store, "ordered", 0).await);
@@ -73,7 +78,7 @@ async fn prefix_is_readable_before_the_rest_and_out_of_order_parts_are_not_reord
 async fn an_abort_after_the_prefix_stops_the_upload_and_releases_the_reservation() {
     let (store, head, deadline) = fixture("abort", 4096);
     put(&store, "abort", 0).await;
-    let (body, _, progress) = prepare(store.clone(), &head, "public", deadline).await.unwrap();
+    let (body, _, progress) = prepare(store.clone(), &head, "public", deadline, None).await.unwrap();
     let mut stream = axum::body::Body::new(body).into_data_stream();
     assert_eq!(stream.next().await.unwrap().unwrap(), PARTS[0]);
     assert!(futures_util::poll!(stream.next()).is_pending());
@@ -87,13 +92,29 @@ async fn an_abort_after_the_prefix_stops_the_upload_and_releases_the_reservation
 }
 
 #[tokio::test]
+async fn verified_upload_can_be_routed_late_without_rereading_the_series() {
+    let (store, head, deadline) = fixture("late", 4096);
+    for i in 0..3 {
+        put(&store, "late", i).await;
+    }
+    let series = store.wait("late", 3, PARTS.concat().len() as u64, deadline).await.unwrap();
+    let (body, total, progress) = prepare(store.clone(), &head, "actual-model", deadline, Some(series)).await.unwrap();
+    let data = axum::body::to_bytes(axum::body::Body::new(body), total as usize).await.unwrap();
+    assert_eq!(data, EXPECTED);
+    assert!(progress.sent());
+    assert_eq!(store.stats().memory_series, 1);
+    assert_eq!(store.stats().streaming_series, 0);
+    assert_eq!(store.reserved_bytes(), 0);
+}
+
+#[tokio::test]
 async fn spill_or_shared_workers_require_a_complete_body_before_upload() {
     for (id, budget) in [("shared", 0), ("spill", 1)] {
         let (store, head, deadline) = fixture(id, budget);
         let _pin = store.pin(id);
         put(&store, id, 0).await;
         put(&store, id, 1).await;
-        let prepare = prepare(store.clone(), &head, "actual-model", deadline);
+        let prepare = prepare(store.clone(), &head, "actual-model", deadline, None);
         tokio::pin!(prepare);
         assert!(tokio::time::timeout(Duration::from_millis(25), &mut prepare).await.is_err());
         assert!(put(&store, id, 2).await);

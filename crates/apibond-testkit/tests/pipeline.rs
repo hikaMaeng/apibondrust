@@ -32,12 +32,26 @@ struct Pipeline {
     seen: Arc<Mutex<Seen>>,
 }
 
+enum Bindings {
+    Single,
+    Matched,
+    Mixed,
+}
+
 impl Pipeline {
     async fn new() -> Self {
         Self::with(60_000, false).await
     }
 
     async fn with(idle_ms: u64, early_reply: bool) -> Self {
+        Self::configured(idle_ms, early_reply, Bindings::Matched).await
+    }
+
+    async fn single() -> Self {
+        Self::configured(60_000, false, Bindings::Single).await
+    }
+
+    async fn configured(idle_ms: u64, early_reply: bool, bindings: Bindings) -> Self {
         let seen = Arc::new(Mutex::new(Seen::default()));
         let state = seen.clone();
         let app = Router::new().route(
@@ -69,7 +83,16 @@ impl Pipeline {
         );
         let backend = serve(app).await;
         let mut config = support::config(&backend.url, &backend.url);
-        config.models.get_mut("bonded-model").unwrap().allow_raw = false;
+        let model = config.models.get_mut("bonded-model").unwrap();
+        model.allow_raw = false;
+        if matches!(bindings, Bindings::Single) {
+            model.backends.truncate(1);
+        } else {
+            model.backends[1].model = "alternate-model".into();
+            if matches!(bindings, Bindings::Mixed) {
+                model.backends[1].capabilities = Some(vec![]);
+            }
+        }
         config.events.inline_body_bytes = PART;
         config.events.part_bytes = PART;
         config.events.part_memory_bytes = 64 * 1024 * 1024;
@@ -84,17 +107,25 @@ impl Pipeline {
     }
 
     async fn start(&self, body: &str) -> TcpStream {
+        self.start_with(body, "x-apibond-pipeline: true\r\nx-apibond-backend: server-a\r\nx-apibond-model: bonded-model\r\nx-session-id: fixed\r\n", true).await
+    }
+
+    async fn start_with(&self, body: &str, extra: &str, expect_early: bool) -> TcpStream {
         let addr = self.lan.url.trim_start_matches("http://");
         let mut socket = TcpStream::connect(addr).await.unwrap();
-        let headers = format!(
-            "POST {CHAT} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nx-apibond-pipeline: true\r\nx-apibond-backend: server-a\r\nx-apibond-model: bonded-model\r\nx-session-id: fixed\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        );
+        let headers = format!("POST {CHAT} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len());
         socket.write_all(headers.as_bytes()).await.unwrap();
-        let before = self.seen.lock().unwrap().first;
-        let complete = self.seen.lock().unwrap().complete.len();
+        let (before, starts, complete) = {
+            let seen = self.seen.lock().unwrap();
+            (seen.first, seen.starts, seen.complete.len())
+        };
         socket.write_all(&body.as_bytes()[..PART]).await.unwrap();
-        support::wait_for(|| self.seen.lock().unwrap().first == before + 1).await;
+        if expect_early {
+            support::wait_for(|| self.seen.lock().unwrap().first == before + 1).await;
+        } else {
+            support::wait_for(|| self.stack.worker.relay.parts.reserved_bytes() >= body.len()).await;
+            assert_eq!(self.seen.lock().unwrap().starts, starts);
+        }
         socket.write_all(&body.as_bytes()[PART..body.len() - 1]).await.unwrap();
         assert_eq!(self.seen.lock().unwrap().complete.len(), complete);
         socket
@@ -104,6 +135,35 @@ impl Pipeline {
         let mut socket = self.start(body).await;
         socket.write_all(&body.as_bytes()[body.len() - 1..]).await.unwrap();
         Self::read(socket).await
+    }
+
+    async fn chat(&self, body: &str, extra: &str, expect_early: bool, issued: bool) -> String {
+        let mut socket = self.start_with(body, extra, expect_early).await;
+        socket.write_all(&body.as_bytes()[body.len() - 1..]).await.unwrap();
+        let response = Self::read(socket).await;
+        let (headers, events) = response.split_once("\r\n\r\n").unwrap();
+        assert!(headers.starts_with("HTTP/1.1 200") && events.contains("data: [DONE]"), "{response}");
+        let headers = headers.to_ascii_lowercase();
+        let value = |name: &str| headers.lines().find_map(|s| s.strip_prefix(name)).map(str::trim);
+        let session = value("x-apibond-session-id:");
+        if issued {
+            assert!(session.is_some_and(|id| id.starts_with("apibond-")), "{headers}");
+        } else {
+            assert!(session.is_none(), "{headers}");
+        }
+        let backend = value("x-apibond-backend:").unwrap();
+        let model = match backend {
+            "server-a" => "actual-model",
+            "server-b" => "alternate-model",
+            other => panic!("unexpected backend {other}"),
+        };
+        self.idle().await;
+        assert_eq!(self.stack.worker.routing.snapshot().status()["models"]["bonded-model"], 1);
+        let seen = self.seen.lock().unwrap();
+        assert!(!seen.leaked);
+        assert_eq!(seen.complete.len(), 1);
+        assert_eq!(seen.complete[0], body.replace("bonded-model", model).as_bytes());
+        backend.into()
     }
 
     async fn read(mut socket: TcpStream) -> String {
@@ -136,6 +196,87 @@ fn prompt() -> String {
     // An escape sequence crosses the first part boundary. The escaped
     // quote and the close brace in the string must both remain opaque.
     format!(r#"{prefix}{}\"}}{}"}}],"stream":true"#, "a".repeat(PART - prefix.len() - 1), "b".repeat(2 * PART))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn standard_chat_issues_a_session_and_streams_to_a_single_backend_or_matched_pool() {
+    for p in [Pipeline::single().await, Pipeline::new().await] {
+        let backend = p.chat(&(prompt() + "}"), "", true, true).await;
+        if p.stack.gateway.config.models["bonded-model"].backends.len() == 1 {
+            assert_eq!(backend, "server-a");
+        }
+        assert_eq!(p.stack.worker.relay.parts.stats().streaming_series, 1);
+        assert_eq!(p.seen.lock().unwrap().starts, 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn client_tools_and_structured_output_on_a_compatible_pool_use_one_upload() {
+    let p = Pipeline::new().await;
+    let body = prompt() + r#","tools":[{"type":"function","function":{"name":"read"}}],"response_format":{"type":"json_schema"},"max_tokens":17}"#;
+    p.chat(&body, "", true, true).await;
+    assert_eq!(p.stack.worker.relay.parts.stats().streaming_series, 1);
+    assert_eq!(p.seen.lock().unwrap().starts, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn just_the_backend_header_resolves_a_mixed_pool_for_early_upload() {
+    let p = Pipeline::configured(60_000, false, Bindings::Mixed).await;
+    assert_eq!(p.chat(&(prompt() + "}"), "x-apibond-backend: server-b\r\n", true, true).await, "server-b");
+    assert_eq!(p.stack.worker.relay.parts.stats().streaming_series, 1);
+    assert_eq!(p.seen.lock().unwrap().starts, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn early_routing_accepts_stream_first_and_ignores_a_nested_model() {
+    let p = Pipeline::single().await;
+    let body = format!(r#"{{"stream":true,"options":{{"model":"nested"}},"model":"bonded-model","messages":[{{"role":"user","content":"{}"}}]}}"#, "a".repeat(3 * PART));
+    p.chat(&body, "", true, true).await;
+    assert_eq!(p.stack.worker.relay.parts.stats().streaming_series, 1);
+    assert_eq!(p.seen.lock().unwrap().starts, 1);
+
+    let p = Pipeline::single().await;
+    let nested_only = body.replace(r#""model":"bonded-model","#, "").replace("nested", "bonded-model");
+    let mut socket = p.start_with(&nested_only, "", false).await;
+    socket.write_all(b"}").await.unwrap();
+    let response = Pipeline::read(socket).await;
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    p.idle().await;
+    assert_eq!(p.seen.lock().unwrap().starts, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn opt_out_and_mixed_capabilities_keep_validation_before_call() {
+    for (p, extra) in [(Pipeline::single().await, "x-apibond-pipeline: false\r\n"), (Pipeline::configured(60_000, false, Bindings::Mixed).await, "")] {
+        p.chat(&(prompt() + "}"), extra, false, true).await;
+        assert_eq!(p.stack.worker.relay.parts.stats().streaming_series, 0);
+        assert_eq!(p.seen.lock().unwrap().starts, 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn automatic_upload_preserves_late_session_and_long_trailing_whitespace() {
+    let p = Pipeline::single().await;
+    let late = prompt() + r#","metadata":{"session_id":"late-session"}}"#;
+    p.chat(&late, "", true, false).await;
+    let p = Pipeline::single().await;
+    let padded = prompt() + "}" + &" ".repeat(2 * PART);
+    p.chat(&padded, "", true, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn automatic_upload_cancels_duplicate_models_and_disconnects_without_committing_a_session() {
+    let p = Pipeline::single().await;
+    let duplicate = prompt() + r#","mo\u0064el":"bonded-model"}"#;
+    let mut socket = p.start_with(&duplicate, "", true).await;
+    socket.write_all(b"}").await.unwrap();
+    let response = Pipeline::read(socket).await;
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    p.idle().await;
+    drop(p.start_with(&(prompt() + "}"), "", true).await);
+    p.idle().await;
+    assert_eq!(p.stack.worker.routing.snapshot().status()["models"]["bonded-model"], 0);
+    assert!(p.seen.lock().unwrap().complete.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

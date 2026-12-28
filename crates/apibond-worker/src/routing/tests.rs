@@ -38,6 +38,47 @@ fn an_incomplete_upload_releases_only_its_own_new_pin() {
 }
 
 #[test]
+fn automatic_upload_checks_all_bindings_but_explicit_upload_checks_only_its_target() {
+    let mut cfg = config();
+    let model = cfg.models.get_mut("bonded-model").unwrap();
+    for binding in &mut model.backends {
+        binding.capabilities = (binding.backend == "server-b").then(Vec::new);
+    }
+    let app = Routing::new(cfg, &ProcessEnv).unwrap();
+    let mut request = route("bonded-model", Some("auto"));
+    request.capabilities = &[Capability::ImageInput];
+    assert_eq!(app.validate_upload_pool(&request).unwrap_err().status, 409);
+    request.explicit = Some("server-a");
+    app.validate_upload_pool(&request).unwrap();
+    request.explicit = Some("server-b");
+    assert_eq!(app.validate_upload_pool(&request).unwrap_err().status, 409);
+    request.capabilities = &[];
+    app.validate_upload_pool(&request).unwrap();
+    request.explicit = Some("unknown");
+    assert_eq!(app.validate_upload_pool(&request).unwrap_err().status, 400);
+}
+
+#[test]
+fn automatic_upload_preserves_a_live_pin_until_failover_is_verified() {
+    let app = Routing::new(config(), &ProcessEnv).unwrap();
+    let mut request = route("bonded-model", Some("existing"));
+    request.explicit = Some("server-a");
+    let selected = app.try_select(&request).unwrap().unwrap();
+    let pinned = selected.backend.clone();
+    drop(selected);
+    request.explicit = None;
+    let upload = app.try_select_with_session(&request, true).unwrap().unwrap();
+    assert_eq!(upload.backend.id, "server-a");
+    drop(upload);
+    pinned.record_probe(false, Instant::now());
+    let sessions = &app.pools["bonded-model"].sessions;
+    let binding = sessions.lock().entries.peek_lru().unwrap().1.binding;
+    assert!(matches!(app.try_select_with_session(&request, true), Err(RouteError { status: 503, .. })));
+    assert_eq!(sessions.lock().entries.peek_lru().unwrap().1.binding, binding);
+    assert_eq!(app.try_select(&request).unwrap().unwrap().backend.id, "server-b");
+}
+
+#[test]
 fn provisional_upload_cannot_evict_a_live_pin_but_can_reclaim_expired_slots() {
     let mut cfg = config();
     cfg.limits.max_open_requests = 1;

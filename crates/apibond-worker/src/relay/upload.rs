@@ -1,7 +1,7 @@
-//! Ordered request forwarding for the opt-in chat path. The gateway withholds
+//! Ordered request forwarding for pipelined chat. The gateway withholds
 //! the last part until it has checked the entire request.
 use super::body::series_stream;
-use crate::parts::PartStore;
+use crate::parts::{PartStore, Series};
 use crate::routing::RouteError;
 use apibond_native::rewrite::{json_model, replace_plan, replace_segments};
 use apibond_wire::{Api, BodyRef, CallHead, Capability};
@@ -21,7 +21,7 @@ pub(super) fn validate(head: &CallHead) -> Result<(), RouteError> {
         || head.multipart_model
         || head.model_optional
         || head.alias.as_deref().is_none_or(|s| s.is_empty() || s == apibond_config::AUTO_MODEL)
-        || head.explicit.as_deref().is_none_or(str::is_empty)
+        || head.explicit.as_deref().is_some_and(str::is_empty)
         || head.session.as_deref().is_none_or(str::is_empty)
         || head.model_span.is_none()
         || head.auto_score_bps.is_some()
@@ -30,7 +30,7 @@ pub(super) fn validate(head: &CallHead) -> Result<(), RouteError> {
         || !head.files.is_empty()
         || head.untracked_state
         || !head.state.is_empty()
-        || !matches!(head.capabilities.as_slice(), [] | [Capability::ImageInput])
+        || !head.capabilities.iter().all(|c| matches!(c, Capability::ImageInput | Capability::Tools | Capability::StructuredOutput))
         || !head.batch_models.is_empty()
     {
         return Err(RouteError::new(400, "invalid streaming chat route"));
@@ -69,7 +69,7 @@ impl Progress {
     }
 }
 
-pub(super) async fn prepare(store: Arc<PartStore>, head: &CallHead, model: &str, deadline: Instant) -> Result<(reqwest::Body, u64, Progress), RouteError> {
+pub(super) async fn prepare(store: Arc<PartStore>, head: &CallHead, model: &str, deadline: Instant, verified: Option<Series>) -> Result<(reqwest::Body, u64, Progress), RouteError> {
     let BodyRef::Streaming { id, count, len } = &head.body else { unreachable!() };
     let (start, end) = head.model_span.ok_or_else(|| RouteError::new(400, "missing model span"))?;
     if start >= end || end as u64 >= *len {
@@ -78,8 +78,12 @@ pub(super) async fn prepare(store: Arc<PartStore>, head: &CallHead, model: &str,
     let replacement = json_model(model);
     let total = (len - (end - start) as u64).checked_add(replacement.len() as u64).ok_or_else(|| RouteError::new(400, "streaming body length overflow"))?;
     let progress = Progress::default();
-    let Some(first) = store.chunk(id, *count, *len, 0, deadline).await.map_err(|e| RouteError::new(504, e))? else {
-        let series = store.wait(id, *count, *len, deadline).await.map_err(|e| RouteError::new(504, e))?;
+    let first = if verified.is_none() { store.chunk(id, *count, *len, 0, deadline).await.map_err(|e| RouteError::new(504, e))? } else { None };
+    let Some(first) = first else {
+        let series = match verified {
+            Some(series) => series,
+            None => store.wait(id, *count, *len, deadline).await.map_err(|e| RouteError::new(504, e))?,
+        };
         if series.parts.first().is_none_or(|(_, n)| *n < end as u64) {
             return Err(RouteError::new(400, "model span exceeds the first part"));
         }

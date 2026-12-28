@@ -77,7 +77,7 @@ impl Pending {
     }
 
     /// Only incomplete series can be staged ahead of authorization.
-    pub(super) async fn stage(&mut self, data: &[u8]) -> Result<(), ApiError> {
+    pub(crate) async fn stage(&mut self, data: &[u8]) -> Result<(), ApiError> {
         while self.head.index + 1 < self.head.count {
             let start = self.head.index as usize * self.part_bytes;
             let Some(part) = data.get(start..start + self.part_bytes) else { break };

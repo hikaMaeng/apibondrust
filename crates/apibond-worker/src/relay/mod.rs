@@ -82,8 +82,18 @@ impl Relay {
             BodyRef::Series { id, .. } | BodyRef::Streaming { id, .. } => Some(id.as_str()),
             BodyRef::Inline => None,
         };
-        let _pin = series.map(|id| self.parts.pin(id));
-        let outcome = self.call(&cx, &head, headers, body, &registration, &run).await.unwrap_or_else(|e| Outcome::fail(e.status, e.message));
+        let pin = series.map(|id| self.parts.pin(id));
+        let call = self.call(&cx, &head, headers, body, &registration, &run);
+        let result = if let Some(pin) = pin.as_ref().filter(|_| streaming) {
+            tokio::select! {
+                biased;
+                _ = pin.aborted() => Ok(Outcome::Abort { fragments: 0, message: "request upload cancelled".into() }),
+                result = call => result,
+            }
+        } else {
+            call.await
+        };
+        let outcome = result.unwrap_or_else(|e| Outcome::fail(e.status, e.message));
         if let Some(id) = series {
             self.parts.remove(id).await;
         }
@@ -115,11 +125,25 @@ impl Relay {
         } {
             return Ok(result);
         }
+        let route = |provisional| self.routing.select_wait(deadline, move |routing| Ok(select(routing, head, scope, provisional)?.map(|(alias, selection)| (routing.clone(), alias, selection))));
+        let mut verified = None;
         let (routing, alias, selection) = tokio::select! {
-            selected = self.routing.select_wait(deadline, |routing| {
-                Ok(select(routing, head, scope)?.map(|(alias, selection)| (routing.clone(), alias, selection)))
-            }) => selected?,
+            biased;
             _ = registration.wake.notified() => return Ok(Outcome::Abort { fragments: 0, message: "cancelled by the client".into() }),
+            result = async {
+                let selected = route(streaming).await;
+                // A provisional selection cannot evict a pin or rebind an
+                // unavailable backend. Once the final part arrives normal
+                // selection can do both. No HTTP request has started yet.
+                if let BodyRef::Streaming { id, count, len } = &head.body
+                    && matches!(&selected, Err(e) if e.status == 503)
+                    && Instant::now() < deadline
+                {
+                    verified = Some(self.parts.wait(id, *count, *len, deadline).await.map_err(|message| RouteError::new(504, message))?);
+                    return route(false).await;
+                }
+                selected
+            } => result?,
         };
         let mut upstream_headers = to_header_map(&headers);
         if selection.backend.config.auth.scheme == apibond_config::AuthScheme::ModuToken {
@@ -138,7 +162,7 @@ impl Relay {
         let (upstream_body, len, progress) = tokio::select! {
             biased;
             _ = registration.wake.notified() => return Ok(Outcome::Abort { fragments: 0, message: "cancelled by the client".into() }),
-            upload = self.prepare_body(head, body, &routing, &selection, deadline) => upload?,
+            upload = self.prepare_body(head, body, &routing, &selection, deadline, verified) => upload?,
         };
         let uploaded = || progress.as_ref().is_none_or(upload::Progress::sent);
         let method = reqwest::Method::from_bytes(head.method.as_bytes()).map_err(|_| RouteError::new(400, "invalid method"))?;
@@ -228,12 +252,20 @@ impl Relay {
         Ok(outcome)
     }
 
-    async fn prepare_body(&self, head: &CallHead, body: Bytes, routing: &Routing, selection: &Selection, deadline: Instant) -> Result<(reqwest::Body, u64, Option<upload::Progress>), RouteError> {
+    async fn prepare_body(
+        &self,
+        head: &CallHead,
+        body: Bytes,
+        routing: &Routing,
+        selection: &Selection,
+        deadline: Instant,
+        verified: Option<crate::parts::Series>,
+    ) -> Result<(reqwest::Body, u64, Option<upload::Progress>), RouteError> {
         let source = match &head.body {
             BodyRef::Inline => body::Source::Inline(body),
             BodyRef::Series { id, count, len } => body::Source::Series(self.parts.wait(id, *count, *len, deadline).await.map_err(|message| RouteError::new(504, message))?),
             BodyRef::Streaming { .. } => {
-                let (body, len, progress) = upload::prepare(self.parts.clone(), head, &selection.upstream_model, deadline).await?;
+                let (body, len, progress) = upload::prepare(self.parts.clone(), head, &selection.upstream_model, deadline, verified).await?;
                 return Ok((body, len, Some(progress)));
             }
         };
@@ -251,7 +283,7 @@ impl Relay {
     }
 }
 
-fn select(routing: &Routing, head: &CallHead, scope: Scope) -> Result<Option<(String, Selection)>, RouteError> {
+fn select(routing: &Routing, head: &CallHead, scope: Scope, provisional: bool) -> Result<Option<(String, Selection)>, RouteError> {
     if head.alias.as_deref() == Some(apibond_config::AUTO_MODEL) && routing.config.routing.auto.is_some() {
         if head.api != apibond_wire::Api::Openai
             || head.method != "POST"
@@ -313,7 +345,10 @@ fn select(routing: &Routing, head: &CallHead, scope: Scope) -> Result<Option<(St
         capabilities: &head.capabilities,
         batch_models: &head.batch_models,
     };
-    Ok(routing.try_select_with_session(&route, matches!(head.body, BodyRef::Streaming { .. }))?.map(|selection| (alias, selection)))
+    if matches!(head.body, BodyRef::Streaming { .. }) {
+        routing.validate_upload_pool(&route)?;
+    }
+    Ok(routing.try_select_with_session(&route, provisional)?.map(|selection| (alias, selection)))
 }
 
 fn parse_scope(hex: &str) -> Result<Scope, RouteError> {
