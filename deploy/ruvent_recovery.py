@@ -11,7 +11,7 @@ import time
 from supervision.native.watch import digest, record, volume
 
 
-def protect(runtime, home):
+def protect(runtime, home, *, allow_same_volume=False):
     """Enroll a stopped installation for supervised restarts."""
     if runtime.state.get("protection") or runtime.state["processes"]:
         raise RuntimeError("protection requires a stopped, unprotected installation")
@@ -19,7 +19,7 @@ def protect(runtime, home):
     for key, path in (("live", runtime.live), ("home", home)):
         policy[key] = str(path.resolve(strict=True))
         policy[key + "_volume"] = volume(path)
-    if policy["live_volume"] == policy["home_volume"]:
+    if not allow_same_volume and policy["live_volume"] == policy["home_volume"]:
         raise RuntimeError("recovery logs must be on a different volume")
     runtime.state["protection"] = policy
     runtime.save()

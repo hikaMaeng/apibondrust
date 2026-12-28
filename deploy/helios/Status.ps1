@@ -3,11 +3,11 @@ $remote = @'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-if ($env:COMPUTERNAME -ne 'DESKTOP-4U4V5A8') { throw 'Wrong host' }
-$root = 'C:\Users\USER\Desktop\APIBond\app'
+if ($env:COMPUTERNAME -ne 'DESKTOP-2G4A3A8') { throw 'Wrong host' }
+$root = 'C:\Services\APIBond\app'
 & "$root\runtime\python\python.exe" "$root\deploy\apibond-live.py" status
 if ($LASTEXITCODE) { throw 'Runtime status failed' }
-Get-ScheduledTask -TaskName 'APIBond-Helios-*' | ForEach-Object {
+Get-ScheduledTask -TaskName 'APIBond-GF-*' | ForEach-Object {
     [pscustomobject]@{
         Task = $_.TaskName
         State = $_.State
@@ -26,5 +26,5 @@ foreach ($port in 18094,18095,18197) {
 }
 '@
 $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($remote))
-& ssh.exe -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 helios powershell -NoProfile -EncodedCommand $encoded
-if ($LASTEXITCODE) { throw 'Helios status check failed' }
+& ssh.exe -i "$env:USERPROFILE\.ssh\id_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 gf powershell -NoProfile -EncodedCommand $encoded
+if ($LASTEXITCODE) { throw 'GF status check failed' }

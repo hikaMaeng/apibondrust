@@ -1,4 +1,4 @@
-"""Prepare a tested main revision, or activate a verified Helios candidate."""
+"""Prepare a tested main revision, or activate a verified GF candidate."""
 
 import argparse
 import base64
@@ -27,10 +27,10 @@ from artifact import BINARIES, RUN_ID, digest, package, write_json
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 RUNS = REPO / 'work/helios-deploy/runs'
-CANDIDATE = RUNS.parent / 'candidate.json'
-REMOTE = r'C:\Users\USER\Desktop\APIBond'
-REMOTE_SCP = 'C:/Users/USER/Desktop/APIBond'
-SSH = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3']
+CANDIDATE = RUNS.parent / 'gf-candidate.json'
+REMOTE = r'C:\Services\APIBond'
+REMOTE_SCP = 'C:/Services/APIBond'
+SSH = ['-i', str(Path.home() / '.ssh/id_ed25519'), '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3']
 API = 'https://apibond.neurondev.net'
 LAN_CURL = ['curl.exe', '-fsS', '--resolve', 'apibond.neurondev.net:443:192.168.0.6']
 SMOKE_MODEL = 'qwen38-27b'
@@ -80,7 +80,7 @@ def upstream_head():
 def ssh(script):
     prefix = "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.Encoding]::UTF8;\n"
     encoded = base64.b64encode((prefix + script).encode('utf-16-le')).decode('ascii')
-    return call(['ssh.exe', *SSH, 'helios', 'powershell.exe', '-NoProfile', '-EncodedCommand', encoded], capture=True).stdout.strip()
+    return call(['ssh.exe', *SSH, 'gf', 'powershell.exe', '-NoProfile', '-EncodedCommand', encoded], capture=True).stdout.strip()
 
 
 def worker(run_id, action, *args, scripts=None):
@@ -97,7 +97,7 @@ def worker(run_id, action, *args, scripts=None):
     try:
         return ssh(guards + f"& '{REMOTE}\\app\\runtime\\python\\python.exe' '{folder}\\remote.py' '{action}' '{run_id}' {suffix}; if($LASTEXITCODE){{exit $LASTEXITCODE}}")
     except subprocess.CalledProcessError as error:
-        raise RuntimeError(f'Helios {action} failed for {run_id}: {(error.stderr or "")[-700:]}') from error
+        raise RuntimeError(f'GF {action} failed for {run_id}: {(error.stderr or "")[-700:]}') from error
 
 
 def public_check():
@@ -168,7 +168,7 @@ def public_browser(run):
 
 def check(strict=True):
     head = repository()
-    result = ssh(f"if($env:COMPUTERNAME -ne 'DESKTOP-4U4V5A8'){{throw 'Unexpected SSH host'}}; $r='{REMOTE}'; if(!(Test-Path -LiteralPath ($r+'\\app\\deploy\\apibond-live.py'))){{throw 'Missing native installation'}}; if(Test-Path -LiteralPath ($r+'\\deployments\\active.json')){{throw 'Deployment recovery pending'}}; Get-ScheduledTask -TaskName 'APIBond-Helios-Runtime','APIBond-Helios-Bridge','APIBond-Helios-Dashboard' | Select TaskName,State | ConvertTo-Json -Compress")
+    result = ssh(f"if($env:COMPUTERNAME -ne 'DESKTOP-2G4A3A8'){{throw 'Unexpected SSH host'}}; $r='{REMOTE}'; if(!(Test-Path -LiteralPath ($r+'\\app\\deploy\\apibond-live.py'))){{throw 'Missing native installation'}}; if(Test-Path -LiteralPath ($r+'\\deployments\\active.json')){{throw 'Deployment recovery pending'}}; Get-ScheduledTask -TaskName 'APIBond-GF-Runtime','APIBond-GF-Bridge','APIBond-GF-Dashboard' | Select TaskName,State | ConvertTo-Json -Compress")
     print(result)
     public_check()
     if strict:
@@ -229,7 +229,7 @@ def native_inputs(revision):
     # Keep new root files (including .cargo configuration) in the cache key.
     tree = git('ls-tree', '-r', revision)
     return [line for line in tree.splitlines() if not line.split('\t', 1)[1].startswith(
-        ('dashboard/', 'deploy/helios/', 'tests/plans/', 'tests/reports/', 'docs/'))]
+        ('dashboard/', 'deploy/helios/', 'deploy/ruvent_recovery.py', 'deploy/README.md', 'tests/plans/', 'tests/reports/', 'docs/'))]
 
 
 def prior_binaries(metadata):
@@ -274,7 +274,7 @@ def build(run, source, metadata, rebuild=False):
     env = os.environ.copy()
     env['PYTHONUTF8'] = '1'
     env['PYTHONDONTWRITEBYTECODE'] = '1'
-    target = REPO / 'target/helios-deploy'
+    target = Path(os.environ.get('APIBOND_CARGO_TARGET_DIR', REPO / 'target/helios-deploy')).resolve()
     env['CARGO_TARGET_DIR'] = str(target)
     logs = run / 'logs'
     logs.mkdir()
@@ -345,9 +345,9 @@ def read_json(path):
 
 
 def prepare_remote(run, rehearsal=False):
-    source = f"$r='{REMOTE}'; if($env:COMPUTERNAME -ne 'DESKTOP-4U4V5A8'){{throw 'Wrong host'}}; $d=Join-Path $r 'deployments'; if(!(Test-Path -LiteralPath $d)){{New-Item -ItemType Directory -Path $d | Out-Null}}; if((Get-Item -LiteralPath $d).Attributes -band [IO.FileAttributes]::ReparsePoint){{throw 'Unexpected deployments path'}}; New-Item -ItemType Directory -Path (Join-Path $d '{run.name}') | Out-Null"
+    source = f"$r='{REMOTE}'; if($env:COMPUTERNAME -ne 'DESKTOP-2G4A3A8'){{throw 'Wrong host'}}; $d=Join-Path $r 'deployments'; if(!(Test-Path -LiteralPath $d)){{New-Item -ItemType Directory -Path $d | Out-Null}}; if((Get-Item -LiteralPath $d).Attributes -band [IO.FileAttributes]::ReparsePoint){{throw 'Unexpected deployments path'}}; New-Item -ItemType Directory -Path (Join-Path $d '{run.name}') | Out-Null"
     ssh(source)
-    destination = f'helios:{REMOTE_SCP}/deployments/{run.name}/'
+    destination = f'gf:{REMOTE_SCP}/deployments/{run.name}/'
     scripts = HERE if rehearsal else run / 'source/deploy/helios'
     files = [scripts / 'remote.py', scripts / 'artifact.py', scripts / 'Recover-Deployment.ps1']
     if not rehearsal:
@@ -438,7 +438,7 @@ def resume(run_id, start_time=None):
             continue
         phase = status.get('phase', status['status'])
         if phase != last_phase:
-            print('Helios deployment:', phase, flush=True)
+            print('GF deployment:', phase, flush=True)
             last_phase = phase
         if status['runId'] != run_id:
             raise RuntimeError('Deployment status ID mismatch')
@@ -453,7 +453,7 @@ def resume(run_id, start_time=None):
             local.mkdir(parents=True, exist_ok=True)
             write_json(local / 'result.json', status)
             if status['status'] != 'success':
-                raise RuntimeError(f'Deployment {status["status"]}; inspect {run_id} on Helios')
+                raise RuntimeError(f'Deployment {status["status"]}; inspect {run_id} on GF')
             acceptance = {'runId': run_id, 'status': 'running'}
             write_json(local / 'acceptance.json', acceptance)
             try:

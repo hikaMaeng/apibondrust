@@ -1,4 +1,4 @@
-"""Apply a verified native release on Helios, with a recoverable activation journal."""
+"""Apply a verified native release on GF, with a recoverable activation journal."""
 
 import base64
 from contextlib import closing, contextmanager
@@ -20,7 +20,7 @@ from zipfile import ZipFile
 
 from artifact import BINARIES, MANAGERS, RUN_ID, catalog, digest, package, unpack, verify_tree, write_json
 
-ROOT = Path(r'C:\Users\USER\Desktop\APIBond')
+ROOT = Path(r'C:\Services\APIBond')
 APP = ROOT / 'app'
 LIVE = APP / 'work/live'
 WEB = APP / 'dashboard/apps/dashboard'
@@ -28,9 +28,10 @@ RUNS = ROOT / 'deployments'
 ACTIVE = RUNS / 'active.json'
 PYTHON = APP / 'runtime/python/python.exe'
 NODE = APP / 'runtime/node/node.exe'
-TASKS = ('APIBond-Helios-Runtime', 'APIBond-Helios-Bridge', 'APIBond-Helios-Dashboard')
-GATEWAY_RULE = 'APIBond Helios gateway from LAN'
-INGRESS = {'listen': '192.168.0.31:18181', 'proxy_ip': '192.168.0.6'}
+TASKS = ('APIBond-GF-Runtime', 'APIBond-GF-Bridge', 'APIBond-GF-Dashboard')
+GATEWAY_RULE = 'APIBond GF gateway from LAN'
+GF_IP = '192.168.0.128'
+INGRESS = {'listen': f'{GF_IP}:18181', 'proxy_ip': '192.168.0.6'}
 PORTPROXY_TARGET = '127.0.0.1/18180'
 PART_MEMORY_BYTES = 256 * 1024 * 1024
 HTTP = build_opener(ProxyHandler({}))
@@ -153,7 +154,7 @@ def preflight(candidate, manifest):
         for name, exe, flag in (('node', NODE, '-v'), ('python', PYTHON, '--version')):
             installed = subprocess.check_output([exe, flag], text=True, timeout=15).strip()
             if installed != manifest['toolchain'][name]:
-                raise RuntimeError(f'Helios {name} version differs from build environment')
+                raise RuntimeError(f'GF {name} version differs from build environment')
     rt = runtime()
     if not verify_running():
         raise RuntimeError('Current installation is not healthy')
@@ -230,7 +231,7 @@ def select_releases(releases):
 def gate(run_id, enabled):
     name = 'APIBond-Deploy-Ingress-' + run_id
     if enabled:
-        powershell(f"if(!(Get-NetFirewallRule -DisplayName '{name}' -ErrorAction SilentlyContinue)){{New-NetFirewallRule -DisplayName '{name}' -Direction Inbound -Action Block -Protocol TCP -LocalAddress 192.168.0.31 -LocalPort 18180,18181,18182 | Out-Null}}")
+        powershell(f"if(!(Get-NetFirewallRule -DisplayName '{name}' -ErrorAction SilentlyContinue)){{New-NetFirewallRule -DisplayName '{name}' -Direction Inbound -Action Block -Protocol TCP -LocalAddress {GF_IP} -LocalPort 18180,18181,18182 | Out-Null}}")
     else:
         powershell(f"$rule=Get-NetFirewallRule -DisplayName '{name}' -ErrorAction SilentlyContinue; if($rule){{$rule | Remove-NetFirewallRule}}")
 
@@ -301,7 +302,7 @@ def restore_event_config(run):
 def portproxy_target():
     try:
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r'SYSTEM\CurrentControlSet\Services\PortProxy\v4tov4\tcp') as key:
-            return winreg.QueryValueEx(key, '192.168.0.31/18181')[0]
+            return winreg.QueryValueEx(key, f'{GF_IP}/18181')[0]
     except FileNotFoundError:
         return None
 
@@ -312,9 +313,9 @@ def set_portproxy(enabled):
     if target == expected:
         return
     if target not in (None, PORTPROXY_TARGET):
-        raise RuntimeError('Unexpected owner of the Helios ingress forwarding rule')
+        raise RuntimeError('Unexpected owner of the GF ingress forwarding rule')
     command = ['netsh.exe', 'interface', 'portproxy', 'add' if enabled else 'delete',
-               'v4tov4', 'listenaddress=192.168.0.31', 'listenport=18181']
+               'v4tov4', f'listenaddress={GF_IP}', 'listenport=18181']
     if enabled:
         command.extend(['connectaddress=127.0.0.1', 'connectport=18180'])
     subprocess.run(command, check=True, timeout=20, capture_output=True)
@@ -399,7 +400,7 @@ def finish(run, active, manifest):
     start_services(selected)
     if (run / 'prior-ingress.json').is_file():
         pid = int(runtime().state['processes']['gateway']['pid'])
-        powershell(f"if(!(Get-NetTCPConnection -LocalAddress 192.168.0.31 -LocalPort 18181 -State Listen -OwningProcess {pid} -ErrorAction SilentlyContinue)){{throw 'Native ingress unavailable'}}")
+        powershell(f"if(!(Get-NetTCPConnection -LocalAddress {GF_IP} -LocalPort 18181 -State Listen -OwningProcess {pid} -ErrorAction SilentlyContinue)){{throw 'Native ingress unavailable'}}")
     record_success(run, manifest, selected, 'full', active['attempts'])
     ACTIVE.unlink()
 
@@ -628,7 +629,7 @@ def export_installed(run):
 
 
 def main():
-    if os.environ.get('COMPUTERNAME', '').upper() != 'DESKTOP-4U4V5A8' or ROOT.resolve(strict=True) != ROOT:
+    if os.environ.get('COMPUTERNAME', '').upper() != 'DESKTOP-2G4A3A8' or ROOT.resolve(strict=True) != ROOT:
         raise RuntimeError('Wrong deployment host or root')
     action, run_id = sys.argv[1:3]
     if not RUN_ID.fullmatch(run_id):
