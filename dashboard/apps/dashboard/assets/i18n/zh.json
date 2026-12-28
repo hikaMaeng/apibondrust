@@ -80,7 +80,7 @@
   "app.login.loading.status": "正在检查会话…",
   "edit.tokens.enabled.status": "从外网通过域名访问时，只能使用令牌允许的模型。删除最后一个令牌后，API 将开放。",
   "edit.tokens.open.status": "API 已开放。签发首个令牌后将启用认证。",
-  "edit.tokens.lan.message": "直接通过 IP 访问或从 192.168.0.0/16 通过域名访问时，无论是否提供有效令牌，均可使用所有模型。",
+  "edit.tokens.lan.message": "从 192.168.0.0/16 通过 IP 直连时，无需令牌即可使用所有模型。通过域名访问时，即使在同一局域网内也会应用令牌策略。",
   "edit.usage.title.text": "各令牌用量 · 近 30 天",
   "edit.usage.failed.alert": "用量统计延迟。",
   "edit.usage.empty.message": "暂无令牌调用记录。",

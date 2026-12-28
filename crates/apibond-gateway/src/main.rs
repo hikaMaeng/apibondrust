@@ -61,7 +61,7 @@ async fn serve(config: Config, admin: Option<AdminConfig>, path: PathBuf) -> Res
     let local = listen(listener, router_with_admin(gateway.clone(), admin), shutdown_rx.clone());
     let proxy = async move {
         if let Some((listener, peer)) = ingress {
-            tracing::info!(address = %listener.local_addr()?, %peer, "signed ingress listening");
+            tracing::info!(address = %listener.local_addr()?, %peer, "HTTP reverse proxy ingress listening");
             listen(listener, apibond_gateway::ingress::router(gateway, peer), shutdown_rx).await?;
         }
         Ok::<_, std::io::Error>(())

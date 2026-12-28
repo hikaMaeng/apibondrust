@@ -80,7 +80,7 @@
   "app.login.loading.status": "Verificando sessão…",
   "edit.tokens.enabled.status": "O acesso externo pelo domínio exige um token e permite apenas os modelos autorizados. Excluir o último token abre a API.",
   "edit.tokens.open.status": "API aberta. Emitir o primeiro token ativa a autenticação.",
-  "edit.tokens.lan.message": "O acesso direto por IP e o acesso pelo domínio a partir de 192.168.0.0/16 permitem usar todos os modelos sem verificar o token.",
+  "edit.tokens.lan.message": "O acesso direto por IP a partir de 192.168.0.0/16 permite usar todos os modelos sem token. A política de tokens se aplica ao acesso pelo domínio mesmo na mesma rede local.",
   "edit.usage.title.text": "Uso por token · Últimos 30 dias",
   "edit.usage.failed.alert": "Coleta atrasada.",
   "edit.usage.empty.message": "Nenhum uso por token.",

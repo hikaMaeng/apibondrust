@@ -29,6 +29,10 @@ async fn authentication_scope_and_upstream_credential_replacement() {
     )
     .await;
     let base = f.url().to_owned();
+    let proxy = serve(apibond_gateway::ingress::router(f.stack.gateway.clone(), "127.0.0.1".parse().unwrap())).await;
+    let via_proxy = || f.client().get(format!("{}/v1/models", proxy.url)).header("x-apibond-domain", "1");
+    assert_eq!(via_proxy().send().await.unwrap().status(), 401);
+    assert_eq!(via_proxy().bearer_auth("front-key").send().await.unwrap().status(), 200);
     let auth_request =
         |credential: &str| f.client().post(format!("{base}/v1/chat/completions")).header("content-type", "application/json").header("authorization", credential).body(r#"{"model":"bonded-model"}"#);
     for scheme in ["Bearer", "bearer", "BEARER"] {
@@ -89,7 +93,7 @@ async fn managed_tokens_apply_live_and_survive_gateway_restart() {
         let admin = AdminConfig::from_env(path.clone(), &stack.env).unwrap();
         let server = serve(apibond_gateway::router_with_admin(gw.clone(), admin)).await;
         support::wait_for(|| gw.observing() == 1).await;
-        server
+        (server, gw)
     };
     let change = async |url: &str, body: Value, expected| {
         let response = f.client().post(format!("{url}/admin/tokens")).bearer_auth(ADMIN).header("content-type", "application/json").body(body.to_string()).send().await.unwrap();
@@ -99,8 +103,11 @@ async fn managed_tokens_apply_live_and_survive_gateway_restart() {
     };
     let models = |url: &str| f.client().get(format!("{url}/v1/models")).header("host", "api.example");
     let request = |url: &str, path: &str, body: Value| f.client().post(format!("{url}{path}")).header("host", "api.example").header("content-type", "application/json").body(body.to_string());
-    let server = start().await;
+    let (server, gw) = start().await;
     let url = &server.url;
+    let proxy = serve(apibond_gateway::ingress::router(gw.clone(), "127.0.0.1".parse().unwrap())).await;
+    let proxied = |base: &str, path: &str| f.client().get(format!("{base}{path}")).header("x-apibond-domain", "1");
+    assert_eq!(proxied(&proxy.url, "/v1/models").send().await.unwrap().status(), 200);
     assert_eq!(models(url).send().await.unwrap().status(), 200);
     assert_eq!(models(url).bearer_auth("unused").send().await.unwrap().status(), 200);
     assert_eq!(f.client().get(format!("{url}/admin/tokens")).send().await.unwrap().status(), 401);
@@ -134,16 +141,31 @@ async fn managed_tokens_apply_live_and_survive_gateway_restart() {
     assert_eq!(models(url).bearer_auth(token).send().await.unwrap().status(), 200);
     // A real proxy socket must not inherit the direct LAN exemption, even
     // when the request uses a numeric Host. Admin routes stay off this socket.
-    let stack = &f.stack;
-    let gw = Gateway::start_with_config_path(stack.gateway.config.clone(), &stack.env, stack.local.clone(), &stack.servers, "", &path).unwrap();
-    let proxy = serve(apibond_gateway::ingress::router(gw.clone(), "127.0.0.1".parse().unwrap())).await;
     let incorrect = serve(apibond_gateway::ingress::router(gw, "192.168.0.6".parse().unwrap())).await;
-    let proxied = |base: &str, path: &str| f.client().get(format!("{base}{path}")).header("x-apibond-domain", "1");
+    let unmarked = || f.client().get(format!("{}/v1/models", proxy.url));
+    assert_eq!(unmarked().send().await.unwrap().status(), 403);
+    assert_eq!(unmarked().bearer_auth(token).send().await.unwrap().status(), 403);
+    assert_eq!(unmarked().header("x-apibond-domain", "0").bearer_auth(token).send().await.unwrap().status(), 403);
+    assert_eq!(proxied(&proxy.url, "/v1/models").header("x-apibond-domain", "1").bearer_auth(token).send().await.unwrap().status(), 400);
     assert_eq!(proxied(&incorrect.url, "/v1/models").bearer_auth(token).send().await.unwrap().status(), 403);
     assert_eq!(proxied(&proxy.url, "/admin/healthz").bearer_auth(ADMIN).send().await.unwrap().status(), 403);
     assert_eq!(proxied(&proxy.url, "/v1/models").send().await.unwrap().status(), 401);
     assert_eq!(proxied(&proxy.url, "/v1/models").bearer_auth(token).send().await.unwrap().status(), 200);
-    drop((proxy, incorrect));
+    for host in ["127.0.0.1:18180", "192.168.0.128:18180", "host.docker.internal", "api.example"] {
+        let spoofed = || {
+            proxied(&proxy.url, "/v1/models")
+                .header("host", host)
+                .header("x-apibond-peer", "192.168.0.4")
+                .header("x-apibond-lan-proof", "ignored")
+                .header("x-forwarded-for", "192.168.0.4")
+                .header("x-real-ip", "192.168.0.4")
+        };
+        assert_eq!(spoofed().send().await.unwrap().status(), 401);
+        assert_eq!(spoofed().bearer_auth(token).send().await.unwrap().status(), 200);
+    }
+    assert_eq!(proxied(url, "/v1/models").send().await.unwrap().status(), 401);
+    assert_eq!(proxied(url, "/v1/models").bearer_auth(token).send().await.unwrap().status(), 200);
+    drop(incorrect);
     let direct = f.client().get(format!("{url}/v1/models"));
     assert_eq!(direct.try_clone().unwrap().send().await.unwrap().status(), 200);
     assert_eq!(direct.bearer_auth("invalid").send().await.unwrap().status(), 200);
@@ -168,6 +190,9 @@ async fn managed_tokens_apply_live_and_survive_gateway_restart() {
     let listed: Value = serde_json::from_str(&response.text().await.unwrap()).unwrap();
     assert!(listed["data"].as_array().unwrap().iter().all(|entry| entry["id"] != "restricted-model"));
     assert_eq!(request(url, "/v1/chat/completions", json!({"model":"restricted-model"})).header("x-bond-token", token).send().await.unwrap().status(), 403);
+    let restricted = request(&proxy.url, "/v1/chat/completions", json!({"model":"restricted-model"})).header("x-apibond-domain", "1").header("x-bond-token", token);
+    assert_eq!(restricted.send().await.unwrap().status(), 403);
+    drop(proxy);
     assert_eq!(request(url, "/v1/messages/batches", batch).header("x-bond-token", token).send().await.unwrap().status(), 403);
     assert_eq!(
         request(url, "/v1/chat/completions", json!({"model":"restricted-model"}))
@@ -207,7 +232,7 @@ async fn managed_tokens_apply_live_and_survive_gateway_restart() {
     std::fs::write(dir.join(".apibond/tokens.json"), on_disk.replace("\"enabled\": true", "\"enabled\": false")).unwrap();
     drop(server);
 
-    let restarted = start().await;
+    let (restarted, _) = start().await;
     let url = &restarted.url;
     assert_eq!(models(url).send().await.unwrap().status(), 401);
     assert_eq!(models(url).header("x-bond-token", token).send().await.unwrap().status(), 200);

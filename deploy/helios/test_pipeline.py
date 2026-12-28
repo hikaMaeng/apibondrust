@@ -1,4 +1,5 @@
 import json
+from io import BytesIO
 import shutil
 from contextlib import contextmanager
 from pathlib import Path
@@ -20,8 +21,7 @@ class ReleasePipelineTests(unittest.TestCase):
 
     def ingress_fixture(self, config):
         live = self.root / 'live'
-        (live / '.apibond').mkdir(parents=True)
-        (live / '.apibond/ingress.key').touch()
+        live.mkdir()
         path = live / 'apibond.json'
         path.write_bytes(json.dumps(config).encode() + b'\r\n')
         backup = self.root / 'backup'
@@ -40,6 +40,8 @@ class ReleasePipelineTests(unittest.TestCase):
             route.assert_called_once_with(False)
             doc = remote.read(path)
             self.assertEqual(doc['runtime'], {'worker_threads': 8, 'signed_ingress': remote.INGRESS})
+            self.assertEqual(remote.INGRESS, {'listen': '192.168.0.128:18181', 'proxy_ip': '192.168.0.6'})
+            self.assertFalse((path.parent / '.apibond').exists())
             self.assertEqual(doc['events'], {'servers': ['server'], 'part_memory_bytes': 256 * 1024 * 1024})
             remote.restore_ingress(self.root)
             route.assert_called_with(True)
@@ -68,6 +70,90 @@ class ReleasePipelineTests(unittest.TestCase):
                 remote.migrate_ingress(self.root)
             route.assert_not_called()
             self.assertFalse((self.root / 'prior-ingress.json').exists())
+
+    def test_gf_policy_returns_only_a_boolean_and_tracks_effective_token_count(self):
+        live = self.root / 'app/work/live'
+        settings = live / '.apibond/tokens.json'
+        settings.parent.mkdir(parents=True)
+        # Execute the SSH payload on local test files under Windows PowerShell.
+        with (patch.object(deploy, 'REMOTE', str(self.root).replace("'", "''")),
+              patch.object(deploy, 'ssh', side_effect=remote.powershell)):
+            artifact.write_json(live / 'apibond.json', {'inbound_auth': {'mode': 'none'}})
+            self.assertFalse(deploy.domain_token_required())
+            artifact.write_json(settings, {'enabled': False, 'tokens': {'test-id': {'digest': [0] * 32}}})
+            self.assertTrue(deploy.domain_token_required())
+            artifact.write_json(settings, {'enabled': True, 'tokens': {}})
+            self.assertFalse(deploy.domain_token_required())
+            artifact.write_json(live / 'apibond.json', {'inbound_auth': {'mode': 'keys'}})
+            self.assertTrue(deploy.domain_token_required())
+            settings.write_bytes(b'{"tokens": "private-test-value"')
+            with self.assertRaises(RuntimeError) as failed:
+                deploy.domain_token_required()
+            self.assertNotIn('private-test-value', str(failed.exception))
+
+    def test_backup_accepts_absent_token_storage_and_preserves_existing_settings(self):
+        live = self.root / 'live'
+        live.mkdir()
+        artifact.write_json(live / 'ruvent-server.json', {})
+        with patch.multiple(remote, LIVE=live, APP=self.root, WEB=self.root / 'web'):
+            remote.backup_data(self.root)
+            self.assertFalse((self.root / 'backup/.apibond').exists())
+            storage = live / '.apibond'
+            storage.mkdir()
+            artifact.write_json(storage / 'tokens.json', {'enabled': False, 'tokens': {}})
+            run = self.root / 'next'
+            run.mkdir()
+            remote.backup_data(run)
+            self.assertEqual(artifact.catalog(storage), artifact.catalog(run / 'backup/.apibond'))
+
+    @staticmethod
+    def dashboard_response(url, timeout):
+        if url == deploy.API + '/admin/api/health':
+            return BytesIO(b'{"status":"ok"}')
+        if url == deploy.API + '/admin/':
+            response = BytesIO()
+            response.headers = {'Content-Type': 'text/html'}
+            return response
+        raise AssertionError(url)
+
+    def test_domain_policy_and_direct_lan_have_independent_acceptance_conditions(self):
+        ok = Mock(stdout=b'{"data":[{"id":"model"}]}\n200')
+        denied = Mock(stdout=b'{"error":{"type":"authentication_error","code":401}}\n401')
+        for enabled in (False, True):
+            with (self.subTest(enabled=enabled),
+                  patch.object(deploy, 'urlopen', side_effect=self.dashboard_response) as admin,
+                  patch.object(deploy, 'domain_token_required', return_value=enabled),
+                  patch.object(deploy.subprocess, 'run', side_effect=[ok, denied if enabled else ok]) as curl):
+                self.assertEqual(deploy.public_check(), {'lanModelsStatus': 200, 'domainTokenRequired': enabled,
+                                                        'domainModelsStatus': 401 if enabled else 200})
+                self.assertEqual(admin.call_count, 2)
+                self.assertEqual([item.args[0][-1] for item in curl.call_args_list],
+                                 ['http://192.168.0.128:18180/v1/models', 'https://apibond.neurondev.net/v1/models'])
+        for enabled, lan, domain in [(True, ok, ok), (False, ok, denied), (True, denied, denied),
+                                     (True, ok, Mock(stdout=b'{"error":{}}\n401')),
+                                     (False, ok, Mock(stdout=b'{"data":[]}\n200'))]:
+            with (self.subTest(enabled=enabled, lan=lan, domain=domain),
+                  patch.object(deploy, 'urlopen', side_effect=self.dashboard_response),
+                  patch.object(deploy, 'domain_token_required', return_value=enabled),
+                  patch.object(deploy.subprocess, 'run', side_effect=[lan, domain]),
+                  self.assertRaises(RuntimeError)):
+                deploy.public_check()
+
+    def test_direct_lan_inference_omits_output_limits_and_requires_a_terminal_event(self):
+        normal = Mock(stdout=b'{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}')
+        fragment = b'data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\n'
+        with patch.object(deploy.subprocess, 'run', side_effect=[normal, Mock(stdout=fragment + b'data: [DONE]\n\n')]) as curl:
+            deploy.public_smoke()
+            self.assertEqual(curl.call_count, 2)
+            for streaming, request in zip((False, True), curl.call_args_list):
+                self.assertEqual(request.args[0][-1], 'http://192.168.0.128:18180/v1/chat/completions')
+                self.assertIn('--noproxy', request.args[0])
+                self.assertEqual(json.loads(request.kwargs['input']), {
+                    'model': deploy.SMOKE_MODEL, 'messages': [{'role': 'user', 'content': 'Reply only OK.'}],
+                    'stream': streaming})
+        with (patch.object(deploy.subprocess, 'run', side_effect=[normal, Mock(stdout=fragment)]),
+              self.assertRaisesRegex(RuntimeError, 'did not complete')):
+            deploy.public_smoke()
 
     def fixture(self):
         package = self.root / 'inputs'
@@ -146,6 +232,31 @@ class ReleasePipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'Installation changed'):
             remote.inspect_candidate(run, self.sha, True)
         self.register.assert_not_called()
+
+    def test_resume_enforces_domain_policy_and_records_both_paths(self):
+        installed = json.dumps({'status': 'success', 'runId': self.run_id})
+        models = Mock(stdout=b'{"data":[{"id":"model"}]}\n200')
+        denied = Mock(stdout=b'{"error":{"type":"authentication_error"}}\n401')
+        receipt = self.root / self.run_id / 'acceptance.json'
+        with (patch.object(deploy, 'RUNS', self.root),
+              patch.object(deploy, 'ssh', side_effect=[installed, 'True', installed, 'True']),
+              patch.object(deploy, 'urlopen', side_effect=self.dashboard_response),
+              patch.object(deploy.subprocess, 'run', side_effect=[models, models, models, denied]),
+              patch.object(deploy, 'public_smoke') as smoke,
+              patch.object(deploy, 'public_browser') as browser):
+            with self.assertRaisesRegex(RuntimeError, 'HTTP 200'):
+                deploy.resume(self.run_id)
+            self.assertEqual(deploy.read_json(receipt)['status'], 'failed')
+            smoke.assert_not_called()
+            browser.assert_not_called()
+            deploy.resume(self.run_id)
+            smoke.assert_called_once_with()
+            browser.assert_called_once_with(receipt.parent)
+            result = deploy.read_json(receipt)
+            self.assertEqual(result['status'], 'passed')
+            self.assertEqual(result['inferenceBase'], deploy.LAN_API)
+            self.assertTrue(result['domainTokenRequired'])
+            self.assertEqual((result['lanModelsStatus'], result['domainModelsStatus']), (200, 401))
 
     def test_identical_release_preserves_all_processes(self):
         run = self.staged()

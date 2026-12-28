@@ -80,7 +80,7 @@
   "app.login.loading.status": "Checking your session…",
   "edit.tokens.enabled.status": "External domain requests require a token and can use only its allowed models. Deleting the last token opens the API.",
   "edit.tokens.open.status": "The API is open. Issuing the first token enables authentication.",
-  "edit.tokens.lan.message": "Direct IP requests and domain requests from 192.168.0.0/16 can use all models regardless of the token.",
+  "edit.tokens.lan.message": "Direct IP requests from 192.168.0.0/16 can use all models without a token. The token policy applies to domain requests even on the same LAN.",
   "edit.usage.title.text": "Usage by token · Last 30 days",
   "edit.usage.failed.alert": "Usage collection delayed.",
   "edit.usage.empty.message": "No token activity yet.",

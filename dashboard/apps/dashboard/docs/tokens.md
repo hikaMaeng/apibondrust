@@ -4,27 +4,21 @@ Open **API tokens** in the dashboard to issue or revoke a token. The first token
 
 New tokens can use every model. Models added later start enabled for existing tokens. The default header is `Authorization: Bearer <token>`. Other headers, including `x-api-key`, take the token value directly.
 
-Direct IP requests to the gateway and domain requests from `192.168.0.0/16` can use every model. The same policy applies to direct Docker Desktop requests described below. The gateway ignores supplied tokens on these routes. Other domain requests need a valid token while any token exists. Missing or invalid credentials return 401. The model list and inference calls use the same token permissions.
+Clients on `192.168.0.0/16` can call `http://192.168.0.128:18180/v1` directly and use every model without a token. Requests through `https://apibond.neurondev.net/v1` follow the token policy even on the LAN. When authentication is active, missing or invalid credentials return 401. The model list and inference calls use the same token permissions.
 
 ## Docker Desktop
 
 Containers on this Windows host can use `http://host.docker.internal:18180/v1` without a token. The [gateway](../../../../crates/apibond-gateway/src/tokens/mod.rs) checks that the TCP peer is on loopback and that every supplied authority (Host or request target) names `host.docker.internal`. A local process using the same address and Host also qualifies. The exception excludes requests marked by the domain proxy. Management routes under `/admin/` still require the admin token.
 
-## How the gateway identifies LAN requests
+## How the gateway recognizes domain requests
 
-The [Windows listener](../../../../deploy/https-ingress.py) owns TCP 443. It reads the TLS server name and adds a PROXY v2 header to APIBond connections. The header carries the socket peer address and its HMAC in TLV `0xe0`. Other sites go directly to Nginx Proxy Manager (NPM) on `127.0.0.1:18443` with the original TLS stream.
-
-By default, NPM terminates APIBond TLS on `127.0.0.1:18444`. When the [native endpoint](../../../../deploy/central/proxy.go) is enabled and healthy, the listener sends new APIBond connections to `127.0.0.1:18445`. It verifies the signed peer, terminates TLS and forwards API requests to GF. Dashboard requests still pass through NPM with their original signed peer. See [operations](../../../../deploy/central/README.md) for checks and rollback.
-
-Docker maps 18444 to 4443 and 18443 to 443. The APIBond proxy host adds `listen 4443 ssl proxy_protocol;` and sets these headers inside `location ^~ /v1/` on both listeners.
+Nginx Proxy Manager (NPM) on the central PC handles HTTPS and forwards API calls to GF over HTTP. In the `/v1/` location NPM replaces the client’s header with a single marker.
 
 ```nginx
 proxy_set_header X-Apibond-Domain "1";
-proxy_set_header X-Apibond-Peer $proxy_protocol_addr;
-proxy_set_header X-Apibond-Lan-Proof $proxy_protocol_tlv_0xe0;
 ```
 
-The [GF listener](../../../../crates/apibond-gateway/src/ingress.rs) restricts port 18181 to the configured proxy. The [gateway](../../../../crates/apibond-gateway/src/tokens/mod.rs) verifies the signature and checks the signed address against the LAN range. It ignores client IP claims in forwarding headers. After rotating `work/live/.apibond/ingress.key`, restart the gateway, the Windows listener and the native endpoint with the same key. The Windows task `ApibondRust-Https-Ingress` starts the listener at sign-in. If it stops, all sites on 443 lose HTTPS. Check `work/live/runtime-logs/https-ingress.log` and the task state first.
+The [GF listener](../../../../crates/apibond-gateway/src/ingress.rs) accepts only the configured proxy address on port 18181. It rejects requests outside `/v1/` and missing, duplicate or invalid markers. The [gateway](../../../../crates/apibond-gateway/src/tokens/mod.rs) ignores forwarded IP claims when deciding whether to require a token. The marker also disables LAN exemptions on port 18180.
 
 ## Usage
 

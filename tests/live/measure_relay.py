@@ -1,4 +1,8 @@
-"""Measure connection setup, upload, headers and SSE end for a pinned backend."""
+"""Measure direct GF HTTP and NPM HTTPS, including upload and SSE completion.
+
+APIBOND_DOMAIN_TOKEN optionally supplies a raw Bearer token for the verified
+production domain on port 443. Direct LAN requests never use credentials.
+"""
 
 import argparse
 from contextlib import ExitStack
@@ -6,10 +10,14 @@ import csv
 from datetime import datetime
 import http.client
 import json
+import os
 from pathlib import Path
-import socket
+import ssl
 import time
 import uuid
+
+
+DOMAIN = 'apibond.neurondev.net'
 
 
 def payload(size):
@@ -30,11 +38,23 @@ def payload(size):
 def connect(route, https_port):
     if route == 'lan':
         return http.client.HTTPConnection('192.168.0.128', 18180, timeout=90)
-    # Keep the genuine Host, SNI and CA verification on an isolated test port.
-    conn = http.client.HTTPSConnection('apibond.neurondev.net', 443, timeout=90)
-    conn._create_connection = lambda addr, *a, **kw: socket.create_connection(
-        ('192.168.0.6', https_port), *a, **kw)
-    return conn
+    if route != 'https':
+        raise ValueError('Unknown relay route')
+    return http.client.HTTPSConnection(DOMAIN, https_port, timeout=90)
+
+
+def authorize_domain(conn, port, token):
+    # Recheck the actual TLS connection, including callers supplying a shared socket.
+    sock = conn.sock
+    if (port != 443 or not isinstance(conn, http.client.HTTPSConnection)
+            or conn.host != DOMAIN or conn.port != 443 or conn.debuglevel
+            or not isinstance(sock, ssl.SSLSocket) or sock.server_hostname != DOMAIN
+            or sock.getpeername()[1] != 443 or sock.context.keylog_filename
+            or not sock.context.check_hostname or sock.context.verify_mode != ssl.CERT_REQUIRED):
+        raise ValueError('Domain credentials require verified APIBond HTTPS on port 443')
+    if not token.isascii() or not token.isprintable() or ' ' in token:
+        raise ValueError('Invalid APIBOND_DOMAIN_TOKEN format')
+    return 'Bearer ' + token
 
 
 def measure(route, pipeline, index, data, https_port, shared=None, *, standard=False):
@@ -50,6 +70,9 @@ def measure(route, pipeline, index, data, https_port, shared=None, *, standard=F
         })
     if pipeline is not None:
         headers['X-ApiBond-Pipeline'] = 'true' if pipeline else 'false'
+    token = os.environ.get('APIBOND_DOMAIN_TOKEN') if route == 'https' else None
+    if token and https_port != 443:
+        raise ValueError('Domain credentials cannot be used on a test port')
     conn = shared if shared is not None else connect(route, https_port)
     row = dict(time=datetime.now().astimezone().isoformat(timespec='milliseconds'),
                route=route, pipeline='auto' if pipeline is None else pipeline, standard=standard, i=index, size=len(data))
@@ -63,6 +86,8 @@ def measure(route, pipeline, index, data, https_port, shared=None, *, standard=F
             conn.connect()
         sock = conn.sock
         row['connect_ms'] = ms()
+        if token:
+            headers['Authorization'] = authorize_domain(conn, https_port, token)
         conn.request('POST', '/v1/chat/completions', data, headers)
         row['send_ms'] = ms()
         response = conn.getresponse()
@@ -87,13 +112,23 @@ def measure(route, pipeline, index, data, https_port, shared=None, *, standard=F
                 if visible or delta.get('reasoning_content') or delta.get('reasoning'):
                     first = first or ms()
                 reason = choice.get('finish_reason') or reason
+        counts = (usage.get('prompt_tokens'), usage.get('completion_tokens'))
+        if any(count is not None and type(count) is not int for count in counts):
+            raise RuntimeError('Invalid usage counters')
         row.update(first_ms=first, visible_ms=visible, total_ms=ms(), done=done, finish=reason,
-                   prompt_tokens=usage.get('prompt_tokens'), completion_tokens=usage.get('completion_tokens'))
+                   prompt_tokens=counts[0], completion_tokens=counts[1])
         if not done or reason != 'stop' or not visible:
             raise RuntimeError(row)
         if shared is not None and conn.sock is not sock:
             raise RuntimeError('Connection closed during reuse test')
         return row
+    except Exception:
+        if token:
+            # HTTP parser errors and server-controlled fields may echo request headers.
+            status = row.get('status')
+            detail = f' (HTTP {status})' if type(status) is int else ''
+            raise RuntimeError('Authenticated HTTPS measurement failed' + detail) from None
+        raise
     finally:
         if shared is None:
             conn.close()
@@ -103,7 +138,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('csv', type=Path)
     parser.add_argument('--route', choices=['lan', 'https', 'both'], default='both')
-    parser.add_argument('--https-port', type=int, default=443)
+    parser.add_argument('--https-port', type=int, default=443, help='Nonstandard ports require APIBOND_DOMAIN_TOKEN to be unset')
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--compare-pipeline', action='store_true', help='Compare explicit false and true pipeline headers')
     modes.add_argument('--compare-auto', action='store_true', help='Compare explicit false against header omission')
@@ -112,6 +147,8 @@ def main():
     parser.add_argument('--reuse', action='store_true', help='Keep one connection per route after warm-up')
     parser.add_argument('--rounds', type=int, default=5)
     args = parser.parse_args()
+    if args.route != 'lan' and args.https_port != 443 and os.environ.get('APIBOND_DOMAIN_TOKEN'):
+        parser.error('Domain credentials cannot be used on a test port')
     routes = ['lan', 'https'] if args.route == 'both' else [args.route]
     if args.standard and (args.compare_pipeline or args.pipeline == 'true'):
         parser.error('Required mode needs fixed route headers')

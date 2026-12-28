@@ -80,7 +80,7 @@
   "app.login.loading.status": "Vérification de la session…",
   "edit.tokens.enabled.status": "Depuis l’extérieur, l’accès par nom de domaine exige un jeton et se limite aux modèles autorisés. Supprimer le dernier jeton ouvre l’API.",
   "edit.tokens.open.status": "API ouverte. Le premier jeton active l’authentification.",
-  "edit.tokens.lan.message": "L’accès direct par IP ou par nom de domaine depuis 192.168.0.0/16 donne accès à tous les modèles, quel que soit le jeton.",
+  "edit.tokens.lan.message": "Un accès direct par IP depuis 192.168.0.0/16 permet d’utiliser tous les modèles sans jeton. La politique des jetons s’applique aux requêtes par nom de domaine, même sur le réseau local.",
   "edit.usage.title.text": "Utilisation par jeton · 30 derniers jours",
   "edit.usage.failed.alert": "Collecte retardée.",
   "edit.usage.empty.message": "Aucun appel avec jeton.",

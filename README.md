@@ -29,7 +29,7 @@ OpenAI Chat, Anthropic Messages, Responses, Embeddings 요청을 여러 추론 �
 
 일반 OpenAI 클라이언트는 APIBond 전용 헤더를 보낼 필요가 없다. 게이트웨이가 요청을 받는 동안 워커가 추론 서버로 전송할 수 있는지 판단한다. 백엔드를 지정하지 않으면 워커가 기존 세션과 부하, 우선순위에 따라 선택한다. 세션 정보가 없으면 게이트웨이가 발급한 ID를 응답의 `X-ApiBond-Session-Id`에 담는다.
 
-- 신뢰한 LAN에서 직접 보내거나 중앙 중계기가 LAN 출발지를 서명한 요청에 적용한다. 모델 접근에 제한이 없어야 한다.
+- LAN(192.168.0.0/16)에서 GF의 HTTP API로 직접 보낸 요청에 적용한다. 모델 접근에 제한이 없어야 한다.
 - 쿼리 없는 `POST /v1/chat/completions`에 압축하지 않은 JSON과 `Content-Length`를 보낸다. 본문은 `events.inline_body_bytes`와 `events.part_bytes`를 모두 넘어야 한다. 기본값에서는 8 MiB를 초과해야 한다.
 - 첫 조각에 최상위 `model` 값과 그 뒤의 쉼표가 들어가야 한다. 모델을 앞에 두면 긴 본문도 일찍 전송한다. `auto` 모델, RAW, 서버가 실행하는 MCP 도구, Modu 인증은 전체 확인 절차를 따른다.
 - 상태를 저장하지 않는 텍스트와 지원되는 인라인 이미지에 적용한다. 후보 백엔드들이 OpenAI API를 지원하고 이미지 입력 허용 여부가 같아야 한다. `X-ApiBond-Backend`가 있으면 지정한 백엔드만 확인한다.

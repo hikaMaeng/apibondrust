@@ -39,7 +39,8 @@ pub enum InboundAuth {
 #[serde(default, deny_unknown_fields)]
 pub struct Runtime {
     pub worker_threads: Option<usize>,
-    /// Optional second gateway listener reserved for the signing reverse proxy.
+    /// Dedicated HTTP listener for the reverse proxy. Keep the historical
+    /// setting name so installed configurations still load.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signed_ingress: Option<SignedIngress>,
 }

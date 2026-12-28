@@ -32,7 +32,8 @@ REMOTE = r'C:\Users\Public\Desktop\APIBond'
 REMOTE_SCP = Path(REMOTE).as_posix()
 SSH = ['-i', str(Path.home() / '.ssh/id_ed25519'), '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3']
 API = 'https://apibond.neurondev.net'
-LAN_CURL = ['curl.exe', '-fsS', '--resolve', 'apibond.neurondev.net:443:192.168.0.6']
+LAN_API = 'http://192.168.0.128:18180'
+CURL = ['curl.exe', '--disable', '-sS', '--noproxy', '*']
 SMOKE_MODEL = 'qwen38-27b'
 TOOLCHAIN = {'rust': 'rustc 1.96.0', 'cargo': 'cargo 1.96.0', 'node': 'v26.4.0',
              'npm': '11.17.0', 'python': 'Python 3.13.15'}
@@ -100,37 +101,80 @@ def worker(run_id, action, *args, scripts=None):
         raise RuntimeError(f'GF {action} failed for {run_id}: {(error.stderr or "")[-700:]}') from error
 
 
-def public_check():
+def domain_token_required():
+    # Rust recomputes the enabled flag from the token map on load. Keep
+    # credentials and token metadata on GF, even on a JSON parsing failure.
+    result = ssh(rf"""
+try {{
+    $live = '{REMOTE}\app\work\live'
+    $mode = (Get-Content -LiteralPath "$live\apibond.json" -Encoding UTF8 -Raw | ConvertFrom-Json).inbound_auth.mode
+    if($mode -notin 'none','keys'){{throw 'Invalid inbound authentication mode'}}
+    $managed = $false
+    $path = "$live\.apibond\tokens.json"
+    if(Test-Path -LiteralPath $path){{
+        $tokens = (Get-Content -LiteralPath $path -Encoding UTF8 -Raw | ConvertFrom-Json).tokens
+        if($tokens -isnot [pscustomobject]){{throw 'Invalid token settings'}}
+        $managed = @($tokens.PSObject.Properties).Count -gt 0
+    }}
+    [bool]($managed -or $mode -eq 'keys')
+}} catch {{throw 'Cannot read GF token policy'}}
+""")
+    if result not in ('True', 'False'):
+        raise RuntimeError('Cannot determine GF token policy')
+    return result == 'True'
+
+
+def anonymous_models(base, expected):
+    result = subprocess.run([*CURL, '--max-time', '15', '--write-out', r'\n%{http_code}',
+                             base + '/v1/models'], capture_output=True, check=True)
+    body, _, code = result.stdout.rpartition(b'\n')
+    status = int(code)
+    if status not in expected:
+        raise RuntimeError(f'Anonymous {base}/v1/models returned HTTP {status}, expected {expected}')
+    payload = json.loads(body)
+    if status == 401:
+        if payload.get('error', {}).get('type') != 'authentication_error':
+            raise RuntimeError('Domain authentication error did not come from the gateway')
+    elif not isinstance(payload.get('data'), list) or not payload['data']:
+        raise RuntimeError(f'{base} returned no models')
+    return status
+
+
+def public_check(*, preflight=False):
     with urlopen(API + '/admin/api/health', timeout=15) as response:
         if json.load(response).get('status') != 'ok':
             raise RuntimeError('Published dashboard health check failed')
     with urlopen(API + '/admin/', timeout=15) as response:
         if 'text/html' not in response.headers.get('Content-Type', ''):
             raise RuntimeError('Published dashboard did not return HTML')
-    result = subprocess.run([*LAN_CURL, '--max-time', '15', API + '/v1/models'], capture_output=True, check=True)
-    if not json.loads(result.stdout).get('data'):
-        raise RuntimeError('Published API returned no models')
-    print('Published dashboard and signed LAN API healthy', flush=True)
+    lan = anonymous_models(LAN_API, (200,))
+    # Preparation can run against the previous version. Acceptance and
+    # standalone checks always enforce the configured domain policy.
+    required = None if preflight else domain_token_required()
+    expected = (200, 401) if preflight else ((401,) if required else (200,))
+    domain = anonymous_models(API, expected)
+    print(f'Dashboard healthy, LAN models HTTP {lan}, anonymous HTTPS models HTTP {domain}', flush=True)
+    return {'lanModelsStatus': lan, 'domainModelsStatus': domain, 'domainTokenRequired': required}
 
 
 def public_smoke():
     for streaming in (False, True):
         payload = {'model': SMOKE_MODEL, 'messages': [{'role': 'user', 'content': 'Reply only OK.'}], 'stream': streaming}
-        result = subprocess.run([*LAN_CURL, '--max-time', '180', '--no-buffer', '--json', '@-',
-                                 API + '/v1/chat/completions'], input=json.dumps(payload).encode(),
+        result = subprocess.run([*CURL, '--fail', '--max-time', '180', '--no-buffer', '--json', '@-',
+                                 LAN_API + '/v1/chat/completions'], input=json.dumps(payload).encode(),
                                 capture_output=True, check=True)
         if streaming:
             events = [line[6:] for line in result.stdout.decode('utf-8').splitlines() if line.startswith('data: ')]
             if not events or events[-1] != '[DONE]':
-                raise RuntimeError('Published inference stream did not complete')
+                raise RuntimeError('Direct LAN inference stream did not complete')
             choices = [choice for event in events[:-1] for choice in json.loads(event).get('choices', [])]
             content = ''.join(choice.get('delta', {}).get('content') or '' for choice in choices)
         else:
             choices = json.loads(result.stdout).get('choices', [])
             content = ''.join(choice.get('message', {}).get('content') or '' for choice in choices)
         if not content.strip() or not any(choice.get('finish_reason') == 'stop' for choice in choices):
-            raise RuntimeError('Published inference did not return content and a normal stop')
-        print(f'Published {SMOKE_MODEL} {"SSE" if streaming else "JSON"} inference completed', flush=True)
+            raise RuntimeError('Direct LAN inference did not return content and a normal stop')
+        print(f'Direct LAN {SMOKE_MODEL} {"SSE" if streaming else "JSON"} inference completed', flush=True)
 
 
 @cache
@@ -166,11 +210,11 @@ def public_browser(run):
         raise RuntimeError('Published dashboard browser smoke test failed')
 
 
-def check(strict=True):
+def check(strict=True, *, preflight=False):
     head = repository()
     result = ssh(f"if($env:COMPUTERNAME -ne 'DESKTOP-2G4A3A8'){{throw 'Unexpected SSH host'}}; $r='{REMOTE}'; if(!(Test-Path -LiteralPath ($r+'\\app\\deploy\\apibond-live.py'))){{throw 'Missing native installation'}}; if(Test-Path -LiteralPath ($r+'\\deployments\\active.json')){{throw 'Deployment recovery pending'}}; Get-ScheduledTask -TaskName 'APIBond-GF-Runtime','APIBond-GF-Bridge','APIBond-GF-Dashboard' | Select TaskName,State | ConvertTo-Json -Compress")
     print(result)
-    public_check()
+    public_check(preflight=preflight)
     if strict:
         clean()
     else:
@@ -399,7 +443,7 @@ def prepare(head, rebuild):
         saved = read_json(CANDIDATE)
         if saved['revision'] == head and RUN_ID.fullmatch(saved['runId']) and not (RUNS / saved['runId'] / 'result.json').exists():
             return candidate(head)
-    if check() != head:
+    if check(preflight=True) != head:
         raise RuntimeError('Local main changed before preparation')
     run = new_run(head)
     source = source_snapshot(run, head)
@@ -457,13 +501,13 @@ def resume(run_id, start_time=None):
             acceptance = {'runId': run_id, 'status': 'running'}
             write_json(local / 'acceptance.json', acceptance)
             try:
-                public_check()
+                acceptance.update(public_check())
                 acceptance.update(dashboard='ok', models='ok', publicSeconds=round(time.monotonic() - start_time, 2))
                 with ThreadPoolExecutor(max_workers=2) as pool:
                     browser = pool.submit(public_browser, local)
                     public_smoke()
                     browser.result()
-                acceptance.update(json='ok', sse='ok')
+                acceptance.update(json='ok', sse='ok', inferenceBase=LAN_API)
                 acceptance.update(browser='ok', status='passed')
             except Exception:
                 acceptance['status'] = 'failed'
@@ -512,7 +556,7 @@ def main():
                 run = prepare(head, args.rebuild)
                 print(f'Preparation: {time.monotonic() - start:.2f}s')
                 return
-            if not args.check_candidate and check() != head:
+            if not args.check_candidate and check(preflight=True) != head:
                 raise RuntimeError('Local main changed before activation')
             run = candidate(head, activate=not args.check_candidate)
             if args.check_candidate:

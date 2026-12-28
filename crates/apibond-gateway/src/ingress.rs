@@ -1,5 +1,5 @@
-//! Dedicated listener for a reverse proxy. The proxy must replace the domain,
-//! peer and proof headers. The token store still verifies the signed address.
+//! Dedicated HTTP listener for a reverse proxy. Only its configured socket
+//! address and one domain marker are accepted. Forwarded IPs confer no trust.
 use crate::Gateway;
 use axum::Router;
 use axum::extract::{ConnectInfo, Request};
@@ -12,17 +12,21 @@ use std::sync::Arc;
 #[derive(Clone, Copy)]
 pub(crate) struct ProxyPeer;
 
+pub(crate) const DOMAIN: &str = "x-apibond-domain";
+
 fn admit(request: &mut Request, proxy_ip: IpAddr) -> Result<(), StatusCode> {
     let Some(ConnectInfo(peer)) = request.extensions().get::<ConnectInfo<SocketAddr>>() else {
         return Err(StatusCode::FORBIDDEN);
     };
-    if peer.ip().to_canonical() != proxy_ip.to_canonical() || !request.uri().path().starts_with("/v1/") || !request.headers().contains_key("x-apibond-domain") {
+    if peer.ip().to_canonical() != proxy_ip.to_canonical() || !request.uri().path().starts_with("/v1/") {
         return Err(StatusCode::FORBIDDEN);
     }
-    for name in ["x-apibond-domain", "x-apibond-peer", "x-apibond-lan-proof"] {
-        if request.headers().get_all(name).iter().nth(1).is_some() {
-            return Err(StatusCode::BAD_REQUEST);
-        }
+    let mut markers = request.headers().get_all(DOMAIN).iter();
+    if markers.next().is_none_or(|value| value != "1") {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if markers.next().is_some() {
+        return Err(StatusCode::BAD_REQUEST);
     }
     request.extensions_mut().insert(ProxyPeer);
     Ok(())
@@ -61,10 +65,14 @@ mod tests {
             .uri("/v1/models")
             .extension(ConnectInfo("192.168.0.6:8080".parse::<SocketAddr>().unwrap()))
             .header("x-apibond-domain", "1")
-            .header("x-apibond-peer", "192.168.0.8")
-            .header("x-apibond-peer", "192.168.0.9")
+            .header("x-apibond-domain", "1")
             .body(Body::empty())
             .unwrap();
         assert_eq!(admit(&mut duplicate, target), Err(StatusCode::BAD_REQUEST));
+        assert!(duplicate.extensions().get::<ProxyPeer>().is_none());
+        for marker in ["", "0", "true", "1, 1", " 1"] {
+            let mut invalid = Request::builder().uri("/v1/models").extension(ConnectInfo("192.168.0.6:8080".parse::<SocketAddr>().unwrap())).header(DOMAIN, marker).body(Body::empty()).unwrap();
+            assert_eq!(admit(&mut invalid, target), Err(StatusCode::FORBIDDEN));
+        }
     }
 }

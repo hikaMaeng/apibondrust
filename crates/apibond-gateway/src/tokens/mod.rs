@@ -4,7 +4,6 @@ use apibond_config::{AUTO_MODEL, Config};
 use axum::extract::{ConnectInfo, Request};
 use axum::http::HeaderName;
 use parking_lot::{Mutex, RwLock};
-use ring::hmac;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -43,7 +42,6 @@ pub(crate) struct Store {
     path: Option<PathBuf>,
     settings: RwLock<Arc<Settings>>,
     write: Mutex<()>,
-    lan_proof: Option<Scope>,
 }
 
 #[derive(Deserialize)]
@@ -90,23 +88,23 @@ impl Store {
             Some(Err(err)) if err.kind() != io::ErrorKind::NotFound => return Err(format!("open token settings: {err}")),
             _ => Settings::default(),
         };
-        let lan_proof = match path.as_ref().map(|path| fs::read_to_string(path.with_file_name("ingress.key"))) {
-            Some(Ok(key)) if key.trim().len() >= 32 => Some(Sha256::digest(key.trim().as_bytes()).into()),
-            Some(Ok(_)) => return Err("invalid LAN proxy key".into()),
-            Some(Err(err)) if err.kind() != io::ErrorKind::NotFound => return Err(format!("read LAN proxy key: {err}")),
-            _ => None,
-        };
-        Ok(Self { path, settings: RwLock::new(Arc::new(settings)), write: Mutex::new(()), lan_proof })
+        Ok(Self { path, settings: RwLock::new(Arc::new(settings)), write: Mutex::new(()) })
     }
 
     pub(crate) fn authenticate(&self, request: &mut Request, fallback: impl FnOnce(&axum::http::HeaderMap) -> Result<Scope, ApiError>) -> Result<Access, ApiError> {
-        let via_proxy = request.headers_mut().remove("x-apibond-domain").is_some();
-        let lan = lan_client(request, self.lan_proof.as_ref(), via_proxy);
-        let direct = !via_proxy && (ip_authority(request) || docker_desktop_request(request));
+        // On either socket the marker can only remove exemptions. The
+        // proxy listener also tags the request independently of its headers.
+        let domain = request.headers_mut().remove(crate::ingress::DOMAIN).is_some();
+        let direct_peer = !domain && request.extensions().get::<crate::ingress::ProxyPeer>().is_none();
+        let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|peer| peer.0.ip().to_canonical());
+        let lan = direct_peer && matches!(peer, Some(IpAddr::V4(ip)) if ip.octets()[..2] == [192, 168]);
+        let local = direct_peer && peer.is_some_and(|ip| ip.is_loopback()) && (ip_authority(request) || docker_desktop_request(request));
         let headers = request.headers_mut();
+        headers.remove("x-apibond-peer");
+        headers.remove("x-apibond-lan-proof");
         let settings = self.settings.read().clone();
         let mut token = None;
-        let scope = if settings.enabled && (direct || lan) {
+        let scope = if settings.enabled && (local || lan) {
             [0; 32]
         } else if settings.enabled {
             let mut credential = None;
@@ -234,32 +232,6 @@ fn docker_desktop_request(request: &Request) -> bool {
         && authorities_match(request, |a| !a.as_str().contains('@') && a.host().eq_ignore_ascii_case("host.docker.internal") && (!a.as_str().contains(':') || a.port_u16().is_some()))
 }
 
-// Only the native TCP ingress knows the signing key. NPM replaces both
-// headers from the PROXY v2 record before forwarding to the local socket.
-fn lan_client(request: &mut Request, proof: Option<&Scope>, via_proxy: bool) -> bool {
-    let supplied = request.headers_mut().remove("x-apibond-lan-proof");
-    let source = request.headers_mut().remove("x-apibond-peer");
-    let Some(peer) = request.extensions().get::<ConnectInfo<SocketAddr>>() else { return false };
-    let peer = peer.0.ip().to_canonical();
-    let ip = if via_proxy {
-        let (Some(secret), Some(signature), Some(source)) = (proof, supplied, source) else { return false };
-        let Some(ip) = source.to_str().ok().and_then(|s| s.parse::<IpAddr>().ok()) else { return false };
-        let key = hmac::Key::new(hmac::HMAC_SHA256, secret);
-        let tag = match ip {
-            IpAddr::V4(v4) => hmac::sign(&key, &v4.octets()),
-            IpAddr::V6(v6) => hmac::sign(&key, &v6.octets()),
-        };
-        let trusted = peer.is_loopback() || request.extensions().get::<crate::ingress::ProxyPeer>().is_some();
-        if !trusted || hex(tag.as_ref().try_into().unwrap()).as_bytes().ct_eq(signature.as_bytes()).unwrap_u8() != 1 {
-            return false;
-        }
-        ip.to_canonical()
-    } else {
-        peer
-    };
-    matches!(ip, IpAddr::V4(ip) if ip.octets()[..2] == [192, 168])
-}
-
 fn model_ids(config: &Config) -> BTreeSet<&str> {
     config.models.keys().map(String::as_str).chain(config.routing.auto.as_ref().map(|_| AUTO_MODEL)).chain(config.decisions.as_ref().map(|lm| lm.model.as_str())).collect()
 }
@@ -379,72 +351,59 @@ mod tests {
     }
 
     #[test]
-    fn lan_and_ip_ignore_credentials_while_remote_domains_require_them() {
-        let mut store = Store::open(None).unwrap();
-        store.lan_proof = Some(Sha256::digest(b"test-proof").into());
+    fn only_direct_lan_and_local_ip_requests_are_exempt_from_managed_tokens() {
+        let store = Store::open(None).unwrap();
         let mut settings = Settings::default();
         let token = Token { digest: Sha256::digest(b"valid").into(), header: DEFAULT_HEADER.into(), disabled_models: BTreeSet::new() };
         settings.tokens.insert(hex(&token.digest)[..16].into(), Arc::new(token));
         settings.refresh();
         *store.settings.write() = Arc::new(settings);
-        for (addr, proof, allowed) in [
-            ("192.168.0.1:40", "", true),
-            ("[::ffff:192.168.255.254]:40", "", true),
-            ("192.169.1.1:40", "", false),
-            ("10.0.0.1:40", "", false),
-            ("172.18.0.1:40", "test-proof", false),
-            ("127.0.0.1:40", "bad", false),
-            ("127.0.0.1:40", "test-proof", false),
+        for (addr, host, domain, proxy, exempt, lan) in [
+            ("192.168.0.1:40", "api.example", None, false, true, true),
+            ("[::ffff:192.168.255.254]:40", "192.168.0.128", None, false, true, true),
+            ("127.0.0.1:40", "127.0.0.1:18180", None, false, true, false),
+            ("[::1]:40", "[::1]:18180", None, false, true, false),
+            ("127.0.0.1:40", "api.example", None, false, false, false),
+            ("192.169.1.1:40", "api.example", None, false, false, false),
+            ("10.0.0.1:40", "192.168.0.128", None, false, false, false),
+            ("203.0.113.5:40", "127.0.0.1", None, false, false, false),
+            ("192.168.0.6:40", "192.168.0.128", Some("1"), false, false, false),
+            ("192.168.0.6:40", "192.168.0.128", Some("0"), false, false, false),
+            ("192.168.0.6:40", "192.168.0.128", Some("1"), true, false, false),
+            ("192.168.0.6:40", "192.168.0.128", None, true, false, false),
+            ("127.0.0.1:40", "host.docker.internal", None, true, false, false),
         ] {
             let request = || {
-                let mut req = Request::builder().header("host", "api.example").header("x-apibond-lan-proof", proof).header("x-forwarded-for", "192.168.1.1").body(Body::empty()).unwrap();
-                req.extensions_mut().insert(ConnectInfo(addr.parse::<SocketAddr>().unwrap()));
-                req
+                let mut req = Request::builder()
+                    .extension(ConnectInfo(addr.parse::<SocketAddr>().unwrap()))
+                    .header("host", host)
+                    .header("x-apibond-peer", "192.168.0.4")
+                    .header("x-apibond-lan-proof", "ignored")
+                    .header("x-forwarded-for", "192.168.1.1");
+                if let Some(marker) = domain {
+                    req = req.header(crate::ingress::DOMAIN, marker);
+                }
+                if proxy {
+                    req = req.extension(crate::ingress::ProxyPeer);
+                }
+                req.body(Body::empty()).unwrap()
             };
             let mut req = request();
-            assert_eq!(store.authenticate(&mut req, |_| panic!()).is_ok(), allowed);
-            assert!(!req.headers().contains_key("x-apibond-lan-proof"));
+            assert_eq!(store.authenticate(&mut req, |_| panic!()).is_ok(), exempt, "{addr} {host} {domain:?}");
+            for name in [crate::ingress::DOMAIN, "x-apibond-peer", "x-apibond-lan-proof"] {
+                assert!(!req.headers().contains_key(name));
+            }
             let mut req = request();
             req.headers_mut().insert("authorization", "Bearer fake".parse().unwrap());
-            assert_eq!(store.authenticate(&mut req, |_| panic!()).is_ok(), allowed);
+            assert_eq!(store.authenticate(&mut req, |_| panic!()).is_ok(), exempt);
             let mut req = request();
             req.headers_mut().insert("authorization", "Bearer valid".parse().unwrap());
-            assert_eq!(store.authenticate(&mut req, |_| panic!()).ok().unwrap().token_id().is_none(), allowed);
+            let access = store.authenticate(&mut req, |_| panic!()).ok().unwrap();
+            assert_eq!(access.token_id().is_none(), exempt);
+            assert_eq!(access.lan, lan);
         }
-        let key = hmac::Key::new(hmac::HMAC_SHA256, &store.lan_proof.unwrap());
-        let signature = hex(hmac::sign(&key, &[192, 168, 0, 20]).as_ref().try_into().unwrap());
-        for (ip, allowed) in [("192.168.0.20", true), ("192.168.0.21", false), ("203.0.113.4", false)] {
-            let mut req = Request::builder()
-                .extension(ConnectInfo("192.168.0.6:45000".parse::<SocketAddr>().unwrap()))
-                .extension(crate::ingress::ProxyPeer)
-                .header("host", "api.example")
-                .header("x-apibond-domain", "1")
-                .header("x-apibond-peer", ip)
-                .header("x-apibond-lan-proof", &signature)
-                .body(Body::empty())
-                .unwrap();
-            assert_eq!(store.authenticate(&mut req, |_| panic!()).is_ok(), allowed);
-            assert!(!req.headers().contains_key("x-apibond-lan-proof"));
-        }
-        for (peer, ip, allowed) in [("127.0.0.1:40", "192.168.0.20", true), ("127.0.0.1:40", "192.168.0.21", false), ("10.0.0.1:40", "192.168.0.20", false)] {
-            let mut req = Request::builder()
-                .header("host", "api.example")
-                .header("x-apibond-domain", "1")
-                .header("x-apibond-peer", ip)
-                .header("x-apibond-lan-proof", &signature)
-                .header("authorization", "Bearer fake")
-                .body(Body::empty())
-                .unwrap();
-            req.extensions_mut().insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
-            assert_eq!(store.authenticate(&mut req, |_| panic!()).is_ok(), allowed);
-            assert!(!req.headers().contains_key("x-apibond-peer"));
-        }
-        for host in ["192.168.0.6:18180", "10.1.2.3", "[::1]:18180", "[2001:db8::1]"] {
-            let mut req = Request::builder().header("host", host).header("authorization", "Bearer fake").body(Body::empty()).unwrap();
-            assert!(store.authenticate(&mut req, |_| panic!()).is_ok());
-            req.headers_mut().insert("x-apibond-domain", "1".parse().unwrap());
-            assert!(store.authenticate(&mut req, |_| panic!()).is_err());
-        }
+        let mut missing_peer = Request::builder().header("host", "192.168.0.128").body(Body::empty()).unwrap();
+        assert!(store.authenticate(&mut missing_peer, |_| panic!()).is_err());
         for host in ["192.168.0.1.example", "foo@10.0.0.1", "localhost"] {
             let req = Request::builder().header("host", host).body(Body::empty()).unwrap();
             assert!(!ip_authority(&req));

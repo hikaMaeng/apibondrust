@@ -260,7 +260,9 @@ def backup_data(run):
         source = LIVE / name
         if source.is_file():
             shutil.copy2(source, backup / name)
-    shutil.copytree(LIVE / '.apibond', backup / '.apibond')
+    # An installation without managed tokens may have no settings directory.
+    if (LIVE / '.apibond').exists():
+        shutil.copytree(LIVE / '.apibond', backup / '.apibond')
     journal = read(LIVE / 'ruvent-server.json').get('journal')
     if journal:
         # Ruvent 0.2 only. 0.3 never reads it, but a rollback to 0.2 does.
@@ -328,8 +330,6 @@ def ingress_config(doc, target):
     previous = doc.setdefault('runtime', {}).get('signed_ingress')
     if previous not in (None, INGRESS) or target not in (None, PORTPROXY_TARGET):
         raise RuntimeError('Unexpected proxy listener or forwarding target')
-    if not (LIVE / '.apibond/ingress.key').is_file():
-        raise RuntimeError('Signed ingress requires an existing LAN verification key')
     doc['runtime']['signed_ingress'] = INGRESS
     doc['events'].setdefault('part_memory_bytes', PART_MEMORY_BYTES)
     return doc
