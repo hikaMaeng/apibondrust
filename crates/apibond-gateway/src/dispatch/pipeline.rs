@@ -44,8 +44,8 @@ fn check_profile(gw: &Gateway, alias: &str) -> Result<(), ApiError> {
 
 impl Candidate<'_> {
     pub fn eligible(&self, gw: &Gateway, len: Option<usize>) -> Result<(), ApiError> {
-        if !self.access.lan || self.access.restricted(&gw.config) {
-            return Err(failure(403, "pipelining requires an unrestricted LAN request"));
+        if !(self.access.lan || self.mode == Mode::Automatic && self.access.authenticated_proxy) {
+            return Err(failure(403, "explicit pipelining requires a direct LAN request"));
         }
         if self.mode == Mode::Required && (self.alias.is_none() || self.backend.is_none() || self.session.is_none()) {
             return Err(failure(400, "pipelining requires model, backend, session and Content-Length headers"));
@@ -97,7 +97,7 @@ impl Candidate<'_> {
         Ok((route, span))
     }
 
-    pub async fn collect(&self, gw: &Gateway, body: Body, len: usize, series: &mut Pending) -> Result<(Bytes, Option<Upload>), ApiError> {
+    pub async fn collect(&self, gw: &Gateway, body: Body, len: usize, prefetch: &mut Option<Pending>) -> Result<(Bytes, Option<Upload>), ApiError> {
         let mut input = accept::Known::new(body, len, gw.config.transport.json_body_idle_timeout_ms);
         let mut prefix = Prefix::default();
         let part = gw.config.events.part_bytes;
@@ -107,11 +107,7 @@ impl Candidate<'_> {
         let mut hold = false;
         let deadline = Instant::now() + answer::Limits::of(&gw.config.events).start;
         while let Some(data) = input.next().await? {
-            if ordinary {
-                series.stage(data).await?;
-                continue;
-            }
-            while !hold && sent + part < len && sent + part <= data.len() {
+            while !ordinary && !hold && sent + part < len && sent + part <= data.len() {
                 let next = &data[sent..sent + part];
                 if let Err(error) = prefix.check(next) {
                     if self.mode == Mode::Required {
@@ -128,17 +124,25 @@ impl Candidate<'_> {
                         Err(error) if self.mode == Mode::Required => return Err(error),
                         Err(_) => {
                             ordinary = true;
-                            series.stage(data).await?;
                             break;
                         }
+                    };
+                    // Restricted tokens have no prefetch. Only start a series
+                    // after route() authorizes the first top-level model.
+                    let series = match prefetch {
+                        Some(series) => series,
+                        None => prefetch.insert(Pending::deferred(gw, len)?),
                     };
                     series.send(next).await?;
                     let (answer, guard) = route.register(gw, series, span).await?;
                     call = Some(Upload { route, span, answer, guard, deadline, sent: 0 });
                 } else {
-                    series.send(next).await?;
+                    prefetch.as_mut().expect("registered upload has a series").send(next).await?;
                 }
                 sent += part;
+            }
+            if ordinary && let Some(series) = prefetch.as_mut() {
+                series.stage(data).await?;
             }
         }
         if let Some(upload) = &mut call {

@@ -168,7 +168,7 @@ async fn dispatch_inner(gw: Arc<Gateway>, request: Request, access: &Access, inc
                 prefetch = Some(Pending::deferred(&gw, len)?);
             }
             let data = if early {
-                let collect = candidate.collect(&gw, body, len, prefetch.as_mut().expect("eligible multi-part request"));
+                let collect = candidate.collect(&gw, body, len, &mut prefetch);
                 let (data, pending) = tokio::time::timeout(answer::Limits::of(&gw.config.events).start, collect).await.map_err(|_| failure(408, "pipeline upload deadline elapsed"))??;
                 upload = pending;
                 data

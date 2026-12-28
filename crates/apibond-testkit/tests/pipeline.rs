@@ -27,7 +27,7 @@ struct Seen {
 
 struct Pipeline {
     stack: Stack,
-    lan: Server,
+    listener: Server,
     _backend: Server,
     seen: Arc<Mutex<Seen>>,
 }
@@ -62,7 +62,7 @@ impl Pipeline {
                     {
                         let mut state = state.lock().unwrap();
                         state.starts += 1;
-                        state.leaked |= request.headers().keys().any(|h| h.as_str().starts_with("x-apibond-"));
+                        state.leaked |= request.headers().keys().any(|h| h.as_str().starts_with("x-apibond-") || matches!(h.as_str(), "authorization" | "x-bond-token"));
                     }
                     let mut frames = request.into_body().into_data_stream();
                     let mut bytes = Vec::new();
@@ -102,8 +102,8 @@ impl Pipeline {
         // The test stack and backend both use real loopback sockets. Assign
         // a LAN peer to the second gateway listener only.
         let peer = ConnectInfo("192.168.0.111:41000".parse::<SocketAddr>().unwrap());
-        let lan = serve(apibond_gateway::router(stack.gateway.clone()).layer(Extension(peer))).await;
-        Self { stack, lan, _backend: backend, seen }
+        let listener = serve(apibond_gateway::router(stack.gateway.clone()).layer(Extension(peer))).await;
+        Self { stack, listener, _backend: backend, seen }
     }
 
     async fn start(&self, body: &str) -> TcpStream {
@@ -111,7 +111,7 @@ impl Pipeline {
     }
 
     async fn start_with(&self, body: &str, extra: &str, expect_early: bool) -> TcpStream {
-        let addr = self.lan.url.trim_start_matches("http://");
+        let addr = self.listener.url.trim_start_matches("http://");
         let mut socket = TcpStream::connect(addr).await.unwrap();
         let headers = format!("POST {CHAT} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len());
         socket.write_all(headers.as_bytes()).await.unwrap();
@@ -341,14 +341,63 @@ async fn trusted_peer_and_matching_first_field_are_required_before_call() {
     let forged = p.request(&p.stack.proxy.url, valid.clone()).header("host", "192.168.0.10").header("x-forwarded-for", "192.168.0.12").send().await.unwrap();
     assert_eq!(forged.status(), 403);
     for req in [
-        p.request(&p.lan.url, valid.replace("bonded-model", "other")),
-        p.request(&p.lan.url, valid.clone()).header("x-apibond-raw", "true"),
-        p.request(&p.lan.url, valid.clone()).header("x-apibond-pipeline", "true"),
-        p.request(&p.lan.url, format!("{{\"model\":\"bonded-model\"}}{}", " ".repeat(PART * 3))),
+        p.request(&p.listener.url, valid.replace("bonded-model", "other")),
+        p.request(&p.listener.url, valid.clone()).header("x-apibond-raw", "true"),
+        p.request(&p.listener.url, valid.clone()).header("x-apibond-pipeline", "true"),
+        p.request(&p.listener.url, format!("{{\"model\":\"bonded-model\"}}{}", " ".repeat(PART * 3))),
     ] {
         let response = req.send().await.unwrap();
         assert_eq!(response.status(), 400);
     }
     p.idle().await;
     assert_eq!(p.seen.lock().unwrap().starts, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn domain_upload_checks_the_token_and_model_before_sending_the_first_part() {
+    use apibond_config::AdminConfig;
+    use apibond_gateway::Gateway;
+    use serde_json::{Value, json};
+
+    const ADMIN: &str = "pipeline-test-admin";
+    for restricted in [false, true] {
+        let mut p = Pipeline::single().await;
+        let stack = &mut p.stack;
+        let mut config = stack.gateway.config.clone();
+        config.models.insert("blocked".into(), config.models["bonded-model"].clone());
+        let dir = apibond_testkit::stack::scratch("pipeline-token");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("apibond.json");
+        stack.env.insert("APIBOND_ADMIN_TOKEN".into(), ADMIN.into());
+        let gw = Gateway::start_with_config_path(config, &stack.env, stack.local.clone(), &stack.servers, "", &path).unwrap();
+        let admin = AdminConfig::from_env(path, &stack.env).unwrap();
+        let control = serve(apibond_gateway::router_with_admin(gw.clone(), admin)).await;
+        p.listener = serve(apibond_gateway::ingress::router(gw.clone(), "127.0.0.1".parse().unwrap())).await;
+        stack.gateway = gw;
+        support::wait_for(|| stack.gateway.observing() == 1).await;
+
+        let change = async |body: Value| {
+            let req = stack.client.post(format!("{}/admin/tokens", control.url)).bearer_auth(ADMIN).header("content-type", "application/json");
+            let response = req.body(body.to_string()).send().await.unwrap().error_for_status().unwrap();
+            serde_json::from_str::<Value>(&response.text().await.unwrap()).unwrap()
+        };
+        let issued = change(json!({"action":"issue"})).await;
+        let key = issued["issued"]["secret"].as_str().unwrap();
+        let mut headers = format!("Authorization: Bearer {key}\r\n");
+        let body = prompt() + "}";
+        let request = |data: String| stack.client.post(format!("{}{CHAT}", p.listener.url)).header("x-apibond-domain", "1").header("content-type", "application/json").body(data);
+        assert_eq!(request(body.clone()).send().await.unwrap().status(), 401);
+        assert_eq!(request(body.clone()).bearer_auth("invalid").send().await.unwrap().status(), 401);
+        if restricted {
+            change(json!({"action":"update","revision":issued["settings"]["revision"],"id":issued["issued"]["id"],"header":"x-bond-token","disabled_models":["blocked"]})).await;
+            headers = format!("x-bond-token: {key}\r\n");
+            let denied = request(body.replace("bonded-model", "blocked")).header("x-bond-token", key).send().await.unwrap();
+            assert_eq!(denied.status(), 403);
+        }
+        assert_eq!(stack.worker.relay.parts.stats().memory_series, 0);
+        assert_eq!(p.seen.lock().unwrap().starts, 0);
+        p.chat(&body, &format!("x-apibond-domain: 1\r\n{headers}"), true, true).await;
+        assert_eq!(p.stack.worker.relay.parts.stats().streaming_series, 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

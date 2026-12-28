@@ -55,6 +55,7 @@ pub(crate) enum Change {
 pub(crate) struct Access {
     pub(crate) scope: Scope,
     pub(crate) lan: bool,
+    pub(crate) authenticated_proxy: bool,
     token: Option<Arc<Token>>,
 }
 
@@ -95,7 +96,8 @@ impl Store {
         // On either socket the marker can only remove exemptions. The
         // proxy listener also tags the request independently of its headers.
         let domain = request.headers_mut().remove(crate::ingress::DOMAIN).is_some();
-        let direct_peer = !domain && request.extensions().get::<crate::ingress::ProxyPeer>().is_none();
+        let proxy = request.extensions().get::<crate::ingress::ProxyPeer>().is_some();
+        let direct_peer = !domain && !proxy;
         let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|peer| peer.0.ip().to_canonical());
         let lan = direct_peer && matches!(peer, Some(IpAddr::V4(ip)) if ip.octets()[..2] == [192, 168]);
         let local = direct_peer && peer.is_some_and(|ip| ip.is_loopback()) && (ip_authority(request) || docker_desktop_request(request));
@@ -132,7 +134,7 @@ impl Store {
         for name in &settings.headers {
             headers.remove(name.as_str());
         }
-        Ok(Access { scope, lan, token })
+        Ok(Access { scope, lan, authenticated_proxy: proxy && token.is_some(), token })
     }
 
     pub(crate) fn view(&self, config: &Config) -> Value {
@@ -401,6 +403,7 @@ mod tests {
             let access = store.authenticate(&mut req, |_| panic!()).ok().unwrap();
             assert_eq!(access.token_id().is_none(), exempt);
             assert_eq!(access.lan, lan);
+            assert_eq!(access.authenticated_proxy, proxy);
         }
         let mut missing_peer = Request::builder().header("host", "192.168.0.128").body(Body::empty()).unwrap();
         assert!(store.authenticate(&mut missing_peer, |_| panic!()).is_err());
