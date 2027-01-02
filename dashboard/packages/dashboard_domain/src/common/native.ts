@@ -48,10 +48,23 @@ export const maxMeshImageBytes = 10 * 1024 * 1024;
 export type MeshOptions = { sizes: string[]; defaultSize: string };
 export const maxTestAudioBytes = 25_000_000;
 
+export type ImageProfile =
+  | { kind: "apple"; maxImages: number; styles: string[] }
+  | { kind: "mac"; maxImages: number; maxGuidance: number; maxSeed: string; maxPixels: number; samplers: string[] }
+  | { kind: "unsloth"; maxImages: number; maxGuidance: number; maxSeed: string };
+
+export type ImageOptions = {
+  n?: number; style?: string; size?: string; steps?: number; seed?: string; negative_prompt?: string;
+  sampler?: string; cfg_scale?: number; guidance?: number; output_format?: string;
+  output_compression?: number; response_format?: string; user?: string;
+  loras?: { id: string; weight?: number }[];
+};
+
 export type Models = Probe & {
   ids: string[];
   chatIds: string[];
   meshOptions?: Record<string, MeshOptions>;
+  imageOptions?: Record<string, ImageProfile>;
   apiIds?: Partial<Record<ModelTest | "mesh", string[]>>;
 };
 export type Voices = Probe & { voices: { id: string; name: string | null }[] };
@@ -66,7 +79,8 @@ export type VideoJob = {
 export type TestRequest =
   | { kind: "connectivity" }
   | { kind: "chat"; model: string; prompt: string; stream: boolean }
-  | { kind: "responses" | "messages" | "embeddings" | "images" | "videos"; model: string; input: string }
+  | { kind: "responses" | "messages" | "embeddings" | "videos"; model: string; input: string }
+  | { kind: "images"; model: string; input: string; options?: ImageOptions }
   | { kind: "systemone" | "decisions"; model: string; input: string; question: string }
   | { kind: "speech"; model: string; input: string; voice: string }
   | { kind: "transcriptions"; model: string; fileName: string; audio: string }
@@ -86,6 +100,7 @@ export type TestResult =
       truncated: boolean;
       audio: string | null;
       image?: GeneratedImage;
+      images?: GeneratedImage[];
       video?: VideoJob;
       timedOut: boolean;
     } & Probe);

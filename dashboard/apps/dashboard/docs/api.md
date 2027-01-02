@@ -42,8 +42,24 @@ the initial request and includes the gateway HTTP status, elapsed time and respo
 
 ### Image and video generation
 
-Both tests send the selected model alias and the prompt. Image generation
-requests base64 data and displays the first image. Video generation returns a
+Both tests send the selected model alias and the prompt. The
+[image form](../src/front/checks/images/index.tsx#ImageFields) reads `imageOptions` from
+`GET /api/native/models`. The [bridge](../../../host/image_options.py#image_options)
+validates `options` on image tests and forwards the fields to `/v1/images/generations`.
+Unknown aliases retain the prompt and base64 preview. Blank inputs use model defaults.
+
+| Image aliases | Options |
+| --- | --- |
+| `apple-image-playground` | `style`, `n` (1–4) |
+| `mac-*` | `size` (up to 1,572,864 pixels), `steps`, `cfg_scale`, `sampler`, `seed`, `negative_prompt`. One PNG per request. |
+| `unsloth-*` | `size`, `steps`, `guidance`, `seed`, `negative_prompt`, `n` (1–10), `output_format`, `output_compression` (JPEG/WebP), `response_format`, `user`, `loras` (up to eight distinct IDs with optional weights) |
+
+The form combines width and height into `size`. The bridge converts decimal seed
+strings to integers. The dashboard displays each base64 image with a download link.
+The 24 MiB response limit covers the entire batch. Studio can return PNG URLs
+when authenticated. The dashboard displays these URLs as text.
+
+Video generation returns a
 job ID. The [result panel](../src/front/checks/media/index.tsx) polls the job
 while queued or running and loads the MP4 once it completes. The
 [Windows bridge](../../../host/media_checks.py) reads the job from the gateway

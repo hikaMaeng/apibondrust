@@ -120,12 +120,23 @@ class StreamTest(unittest.TestCase):
 
 
 class MediaResultTest(unittest.TestCase):
-    def read_result(self, kind, status, document):
+    def read_result(self, kind, status, document, data=None):
         response = io.BytesIO(json.dumps(document).encode())
         response.status = status
         response.headers = Message()
         response.headers["Content-Type"] = "application/json"
-        return run_check(lambda *_args, **_kwargs: response, 18180, kind, "model", ("/path", {}, {}))
+        return run_check(lambda *_args, **_kwargs: response, 18180, kind, "model", ("/path", data or {}, {}))
+
+    def test_image_batch_and_url_results(self):
+        rows = [{"b64_json": "iVBORw0KGgo="}, {"b64_json": "/9j/"}]
+        result = self.read_result("images", 200, {"data": rows})
+        self.assertEqual([image["mime"] for image in result["images"]], ["image/png", "image/jpeg"])
+        self.assertNotIn("image", result)
+        self.assertFalse(self.read_result("images", 200, {"data": rows + [{}]})["ok"])
+        request = {"response_format": "url"}
+        url = "https://example.com/image.png"
+        self.assertEqual(self.read_result("images", 200, {"data": [{"url": url}]}, request)["output"], url)
+        self.assertFalse(self.read_result("images", 200, {"data": [{"url": "file:///x"}]}, request)["ok"])
 
     def test_image_data_is_separate_from_text_output(self):
         encoded = "iVBORw0KGgo="

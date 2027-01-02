@@ -13,16 +13,31 @@ VIDEO_ROUTE = re.compile(rf"/videos/({VIDEO_ID})(/content)?")
 VIDEO_STATUSES = {"queued", "in_progress", "completed", "failed", "cancelled"}
 
 
-def read_image(response, result):
+def read_image(response, result, response_format):
     raw = response.read(MAX_IMAGE + 1)
     result["truncated"] = len(raw) > MAX_IMAGE
     if result["truncated"]:
         return
     try:
-        encoded = json.loads(raw)["data"][0]["b64_json"]
-        image = base64.b64decode(encoded, validate=True)
+        rows = json.loads(raw)["data"]
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 10:
+            return
+        if response_format == "url":
+            urls = [row["url"] for row in rows]
+            if all(isinstance(url, str) and re.fullmatch(r"https?://[^\s]{1,4096}", url) for url in urls):
+                result.update(ok=True, output="\n".join(urls))
+            return
+        images = [decode_image(row["b64_json"]) for row in rows]
     except (KeyError, IndexError, TypeError, ValueError, RecursionError):
         return
+    if len(images) == 1:
+        result.update(ok=True, image=images[0])
+    else:
+        result.update(ok=True, images=images)
+
+
+def decode_image(encoded):
+    image = base64.b64decode(encoded, validate=True)
     if image.startswith(b"\x89PNG\r\n\x1a\n"):
         mime = "image/png"
     elif image.startswith(b"\xff\xd8\xff"):
@@ -30,8 +45,8 @@ def read_image(response, result):
     elif image[:4] == b"RIFF" and image[8:12] == b"WEBP":
         mime = "image/webp"
     else:
-        return
-    result.update(ok=True, image={"mime": mime, "base64": encoded})
+        raise ValueError("invalid image")
+    return {"mime": mime, "base64": encoded}
 
 
 def video_job(document):

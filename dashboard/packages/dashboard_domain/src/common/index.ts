@@ -3,7 +3,7 @@ export const serviceDomain = Object.freeze({
   packageName: "dashboard_domain"
 });
 
-export type { Component, ComponentName, GeneratedImage, ModelRoutes, Models, NativeStatus, Probe, Restart,
+export type { Component, ComponentName, GeneratedImage, ImageProfile, ImageOptions, ModelRoutes, Models, NativeStatus, Probe, Restart,
   TestKind, TestRequest, TestResult, VideoJob } from "./native.js";
 export { maxTestAudioBytes, maxMeshImageBytes } from "./native.js";
 export { backendApis } from "./settings.js";

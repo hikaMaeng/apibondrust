@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { FlaskConical, Play } from "lucide-react";
-import { ApiError, nativeApi, meshModel } from "dashboard_domain/front";
+import { ApiError, nativeApi, meshModel, parseImageOptions } from "dashboard_domain/front";
 import { maxTestAudioBytes } from "dashboard_domain/common";
 import type { Models, Probe, TestKind, TestRequest, TestResult } from "dashboard_domain/common";
 import { Button } from "../components/ui/button";
@@ -9,6 +9,7 @@ import { endpointIds, endpoints } from "./endpoints";
 import type { Endpoint } from "./endpoints";
 import { ImageResult, VideoResult } from "./media";
 import { MeshFields, MeshResult } from "./mesh";
+import { ImageFields, imageErrors } from "./images";
 import { RSC } from "./resource";
 
 const healthEndpoint = "/healthz";
@@ -51,6 +52,8 @@ export function Checks() {
   const preferred = selected || (endpoint === "mesh" ? mesh.active : "");
   const model = modelIds.includes(preferred) ? preferred : modelIds[0] ?? "";
   const options = endpoint === "mesh" ? models?.meshOptions?.[model] : undefined;
+  const imageProfile = endpoint === "images" ? models?.imageOptions?.[model] : undefined;
+  const [imageError, setImageError] = useState<string>();
   useEffect(() => {
     if (options && !mesh.pending) meshModel.activate(model, options);
   }, [model, options, mesh.pending]);
@@ -137,6 +140,13 @@ export function Checks() {
             setResult(undefined);
             setFault(undefined);
             void meshModel.run(model);
+          } else if (endpoint === "images" && imageProfile) {
+            const options = parseImageOptions(imageProfile, new FormData(event.currentTarget));
+            if (typeof options === "string") {
+              setImageError(imageErrors[options]);
+              return;
+            }
+            void run(endpoint, () => ({ kind: "images", model, input: prompt.trim(), options }));
           } else void run(endpoint, request);
         }}>
           <h2 id="inference-title">{t[RSC.CHECKS_API_TITLE_TEXT]}</h2>
@@ -145,6 +155,7 @@ export function Checks() {
             setEndpoint(event.target.value as Endpoint);
             history.replaceState(null, "", event.target.value === "mesh" ? "#checks/mesh" : "#checks");
             setSelected("");
+            setImageError(undefined);
             setPrompt("");
             setQuestion("");
             setFile(undefined);
@@ -156,7 +167,11 @@ export function Checks() {
           <code id="test-path" className="test-path">{endpoints[endpoint][0]}</code>
           {endpoint !== "voices" && <>
             <label htmlFor="model">{t[RSC.CHECKS_CHAT_MODEL_LABEL]}</label>
-            <select id="model" value={model} onChange={event => setSelected(event.target.value)} disabled={!model || locked}>
+            <select id="model" value={model} onChange={event => {
+              setSelected(event.target.value);
+              setImageError(undefined);
+              if (endpoint === "images") { setResult(undefined); setFault(undefined); }
+            }} disabled={!model || locked}>
               {!model && <option value="">{t[!models ? RSC.CHECKS_CHAT_LOADING_STATUS : endpoint === "mesh" ? RSC.CHECKS_MESH_MISSING_MESSAGE : RSC.CHECKS_CHAT_NO_MODELS_MESSAGE]}</option>}
               {modelIds.map(id => <option value={id} key={id}>{id}</option>)}
             </select>
@@ -168,6 +183,8 @@ export function Checks() {
             <textarea id="prompt" value={prompt} onChange={event => setPrompt(event.target.value)}
               maxLength={1200} rows={4} disabled={locked} required />
           </>}
+          {imageProfile && <ImageFields key={model} profile={imageProfile} disabled={locked}
+            error={imageError} clearError={() => setImageError(undefined)} />}
           {isDecision && <>
             <label htmlFor="test-question">{t[RSC.CHECKS_API_QUESTION_LABEL]}</label>
             <input id="test-question" value={question} onChange={event => setQuestion(event.target.value)}
@@ -230,6 +247,7 @@ export function Checks() {
               {result.audio && <audio controls aria-label={t[RSC.CHECKS_RESULT_AUDIO_LABEL]}
                 src={`data:audio/wav;base64,${result.audio}`} />}
               {result.image && <ImageResult image={result.image} />}
+              {result.images?.map((image, index) => <ImageResult key={index} image={image} number={index + 1} />)}
               {result.video && <VideoResult key={result.video.id} initial={result.video} />}
               {result.output && <pre>{result.output}</pre>}
               {result.truncated && <p>{t[RSC.CHECKS_RESULT_TRUNCATED_MESSAGE]}</p>}

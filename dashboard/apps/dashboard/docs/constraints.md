@@ -37,8 +37,11 @@ The service test form is named **API test** in English. Use its **API** and
 after successful synthesis, a player named **Generated audio**.
 
 Image and video generation use the **Prompt** field and **Generate** button in
-the same form. The result contains an image named **Generated image** or a
-player named **Generated video**. Both expose a **Download** link.
+the same form. For [image options](api.md#image-and-video-generation), use
+**Style** and **Images** for Apple, **Sampler** for Mac, and **File format**
+for Studio. Selectors have the combobox role. Each **Generated image** has a
+**Download** link, numbered for batches. The **Generated video** player also
+has a **Download** link.
 
 | `role=region` name `Backend list`, scoped `role=button` name backend ID | backend picker in [Backends](../src/front/settings/backends/index.tsx#L10) |
 | `role=form` name backend ID or `New backend`, controls by visible label | backend settings in [BackendEditor](../src/front/settings/backends/editor.tsx#L27) |

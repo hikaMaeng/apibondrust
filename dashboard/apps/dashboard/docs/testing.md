@@ -43,7 +43,11 @@ for transcription and check the response and gateway HTTP status.
 
 For image and video generation, verify that the matching service tabs contain
 the configured model aliases and that the test form offers those aliases.
-Generate one image and check its preview and download. For video, check that
+Select Apple, set **Style** and **Images**, and check both downloads for a pair.
+Switch to Mac and check that **Sampler** replaces **Style**. Reject 2048×2048
+before submission. Switch to Studio and check that **File format** set to WebP
+offers **Compression quality**. See the [image request fields](api.md#image-and-video-generation).
+For video, check that
 the job reaches completion, the player loads the MP4, and a byte-range request
 returns HTTP 206.
 

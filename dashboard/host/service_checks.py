@@ -10,6 +10,7 @@ from urllib.error import HTTPError
 from uuid import uuid4
 
 from media_checks import read_image, video_job
+from image_options import image_options
 
 
 MAX_AUDIO = 25_000_000
@@ -38,6 +39,11 @@ def prepare_test(body):
     if not isinstance(kind, str) or kind not in TESTS:
         raise ValueError("unknown test")
     path, fields = TESTS[kind]
+    if kind == "images" and "options" in body:
+        body = body.copy()
+        options = body.pop("options")
+    else:
+        options = {}
     if set(body) != {"kind", *fields} or any(
         not isinstance(body[key], str) or not 0 < len(body[key]) <= FIELD_LIMITS[key] or not body[key].strip()
         for key in fields
@@ -77,7 +83,7 @@ def prepare_test(body):
         elif kind in ("images", "videos"):
             data["prompt"] = content
             if kind == "images":
-                data["response_format"] = "b64_json"
+                data.update(image_options(model, options))
         else:
             data["input"] = content
             if kind == "responses":
@@ -103,7 +109,7 @@ def run_check(open_gateway, port, kind, model, request):
             ok = 200 <= response.status < 300
             mime = response.headers.get_content_type()
             if ok and kind == "images":
-                read_image(response, result)
+                read_image(response, result, data.get("response_format", "b64_json"))
             elif ok and kind == "speech" and mime in ("audio/wav", "audio/x-wav", "audio/wave", "application/octet-stream"):
                 raw = response.read(MAX_SPEECH + 1)
                 result["truncated"] = len(raw) > MAX_SPEECH

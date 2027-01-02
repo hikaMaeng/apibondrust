@@ -8,6 +8,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from classifier_inventory import inventory
+from image_options import image_profile
 from mesh_checks import MESH_OPTIONS
 from model_routes import model_routes, model_specs, verified_config
 from service_checks import ANTHROPIC_HEADERS, run_check
@@ -216,6 +217,7 @@ class Runtime:
                       "speech": "speech", "transcriptions": "transcriptions", "images": "images", "videos": "videos"}
         chat = by_api.get("openai", set())
         return {**probe, "ids": sorted(ids), "chatIds": sorted(chat - MESH_OPTIONS.keys()),
+                "imageOptions": {k: profile for k in by_api.get("images", ()) if (profile := image_profile(k))},
                 "meshOptions": {k: v for k, v in MESH_OPTIONS.items() if k in chat},
                 "apiIds": {**{kind: sorted(by_api.get(api, [])) for kind, api in model_apis.items()},
                            "mesh": [alias for alias in MESH_OPTIONS if alias in chat],

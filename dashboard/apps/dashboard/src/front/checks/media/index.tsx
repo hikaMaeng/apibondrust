@@ -13,14 +13,15 @@ const videoStatuses = {
   cancelled: RSC.CHECKS_MEDIA_CANCELLED_STATUS
 } satisfies Record<VideoJob["status"], RSC>;
 
-export function ImageResult({ image }: { image: GeneratedImage }) {
+export function ImageResult({ image, number }: { image: GeneratedImage; number?: number }) {
   const [loadFailed, setLoadFailed] = useState(false);
   const source = `data:${image.mime};base64,${image.base64}`;
   return <div className="generated-media">
     {loadFailed
       ? <p className="notice-error">{t[RSC.CHECKS_MEDIA_PREVIEW_ALERT]}</p>
       : <img alt={t[RSC.CHECKS_MEDIA_IMAGE_LABEL]} src={source} onError={() => setLoadFailed(true)} />}
-    <a href={source} download={`apibond.${image.mime.split("/")[1]}`}>{t[RSC.CHECKS_MEDIA_DOWNLOAD_BUTTON]}</a>
+    <a href={source} download={`apibond${number ? "-" + number : ""}.${image.mime.split("/")[1]}`}>
+      {t[RSC.CHECKS_MEDIA_DOWNLOAD_BUTTON]} {number}</a>
   </div>;
 }
 
